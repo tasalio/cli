@@ -184,7 +184,7 @@ describe('when the upload fails', () => {
     capture();
 
     try {
-      const run = session({ key: 'tsl_sk_cli', host: server.host, release: 'r1', silent: true, ...options }, env);
+      const run = session({ key: 'tsl_sk_cli', host: server.host, release: 'r1', silent: true, maxRetries: 1, ...options }, env);
       const outcome = await run.upload(dir).then(
         () => null,
         (error: unknown) => error,
