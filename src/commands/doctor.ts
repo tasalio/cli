@@ -1,4 +1,4 @@
-import { reason } from '../http.js';
+import { reason, userAgent } from '../http.js';
 import { REQUIRED_SCOPE } from '../limits.js';
 import { seconds } from '../upload.js';
 import { audit } from './inject.js';
@@ -52,7 +52,7 @@ async function checkKey(host: string, key: string, timeoutMs: number): Promise<C
   try {
     response = await fetch(`${host}/v1/sourcemaps`, {
       method: 'POST',
-      headers: { 'X-Tasalio-Key': key },
+      headers: { 'X-Tasalio-Key': key, 'User-Agent': userAgent() },
       body: new FormData(),
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),
@@ -126,7 +126,7 @@ async function checkBuild(dir: string, options: DoctorOptions): Promise<Check[]>
 
 async function probe(url: string, timeoutMs: number): Promise<{ ok: boolean; detail: string }> {
   try {
-    const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(url, { headers: { 'User-Agent': userAgent() }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
 
     return { ok: response.ok, detail: `HTTP ${response.status}` };
   } catch (error) {
