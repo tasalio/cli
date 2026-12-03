@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - name: Unit tests and spec fixtures
+        run: pnpm test
+      - name: Bundler plugins against real Vite 7 and 8, Rollup, webpack, rspack and esbuild
+        run: pnpm test:bundlers
+
+  spec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        id: spec
+        continue-on-error: true
+        with:
+          repository: tasalio/spec
+          path: .spec
+          token: ${{ secrets.SPEC_TOKEN || github.token }}
+      - name: Say why the rest is skipped
+        if: steps.spec.outcome != 'success'
+        run: echo "::warning::Could not check out tasalio/spec; add a SPEC_TOKEN secret that can read it."
+      - uses: pnpm/action-setup@v4
+        if: steps.spec.outcome == 'success'
+      - uses: actions/setup-node@v4
+        if: steps.spec.outcome == 'success'
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Vendored spec is current
+        if: steps.spec.outcome == 'success'
+        run: .spec/bin/sync --check .
+      - if: steps.spec.outcome == 'success'
+        run: pnpm install --frozen-lockfile
+      - name: Vite and webpack apps upload to the mock ingest; cron run pings it
+        if: steps.spec.outcome == 'success'
+        run: pnpm e2e
+        env:
+          TASALIO_SPEC_DIR: .spec
