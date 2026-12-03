@@ -367,19 +367,13 @@ function sha256(value: Buffer | string): string {
 
 export { injectIntoMap, mapDebugId } from '../debug-id.js';
 
-// SPEC §23 order. FLY_IMAGE_REF is left out: it holds a slash, which the server refuses in a release.
-const RELEASE_VARIABLES = [
-  'VERCEL_GIT_COMMIT_SHA',
-  'CF_PAGES_COMMIT_SHA',
-  'RENDER_GIT_COMMIT',
-  'RAILWAY_GIT_COMMIT_SHA',
-  'HEROKU_SLUG_COMMIT',
-  'GITHUB_SHA',
-  'CI_COMMIT_SHA',
-  'BITBUCKET_COMMIT',
-  'CIRCLE_SHA1',
-  'BUILD_SOURCEVERSION',
-  'COMMIT_REF',
+// SPEC §23, in its order. FLY_IMAGE_REF is left out: it holds a slash, which the server refuses.
+// Laravel Forge, Cloud and Vapor's own come from the PHP SDK; a JavaScript build never runs there.
+const HOSTING = ['VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'RAILWAY_GIT_COMMIT_SHA', 'HEROKU_SLUG_COMMIT', 'HEROKU_BUILD_COMMIT', 'SOURCE_VERSION'];
+const CI = [
+  'GITHUB_SHA', 'CI_MERGE_REQUEST_SOURCE_BRANCH_SHA', 'CI_COMMIT_SHA', 'BITBUCKET_COMMIT', 'CIRCLE_SHA1', 'BUILD_SOURCEVERSION',
+  'CODEBUILD_RESOLVED_SOURCE_VERSION', 'AWS_COMMIT_ID', 'BUILDKITE_COMMIT', 'DRONE_COMMIT_SHA', 'SEMAPHORE_GIT_SHA', 'CIRRUS_CHANGE_IN_REPO',
+  'CM_COMMIT', 'GIT_CLONE_COMMIT_HASH', 'TRAVIS_PULL_REQUEST_SHA', 'COMMIT_REF', 'GIT_COMMIT', 'BUILD_VCS_NUMBER',
 ];
 
 export function detectRelease(env: Record<string, string | undefined> = process.env): string {
@@ -387,16 +381,24 @@ export function detectRelease(env: Record<string, string | undefined> = process.
 }
 
 export function releaseSource(env: Record<string, string | undefined> = process.env): { release: string; source: string | null } {
-  const explicit = env['TASALIO_RELEASE']?.trim();
-  if (explicit) return { release: explicit, source: 'TASALIO_RELEASE' };
+  // Empty, or an unexpanded template that left the variable's own name.
+  const read = (name: string): string | null => {
+    const value = env[name]?.trim() ?? '';
+
+    return value === '' || value === name ? null : value;
+  };
+  for (const name of ['TASALIO_RELEASE', ...HOSTING]) {
+    const value = read(name);
+    if (value !== null) return { release: value, source: name };
+  }
 
   // On pull_request, GITHUB_SHA is a merge commit that exists only on the runner.
   const pull = pullRequestHead(env);
   if (pull !== null) return { release: pull, source: 'GITHUB_EVENT_PATH' };
 
-  for (const name of RELEASE_VARIABLES) {
-    const value = env[name]?.trim();
-    if (value) return { release: value, source: name };
+  for (const name of CI) {
+    const value = read(name);
+    if (value !== null) return { release: value, source: name };
   }
 
   try {
