@@ -1,0 +1,182 @@
+import { isAbsolute, join } from 'node:path';
+
+import { detectRelease, disabled, session, type BundlerOptions, type Session } from './bundler/core.js';
+import { repairChunks, stampChunk, writeMaps, type ChunkStamp } from './bundler/rollup.js';
+
+export interface VitePlugin {
+  name: string;
+  config(userConfig: unknown, env: unknown): Promise<{
+    define: Record<string, string>;
+    build?: { sourcemap: 'hidden' };
+  }>;
+  configResolved(resolved: unknown): void;
+  buildStart(): void;
+  renderChunk: {
+    order: 'post';
+    handler(this: unknown, code: string, chunk: unknown): { code: string; map: null } | null;
+  };
+  generateBundle: { order: 'pre'; handler(options: unknown, bundle: Record<string, unknown>): void };
+  writeBundle(options: unknown, bundle: Record<string, unknown>): Promise<void>;
+  closeBundle(): Promise<void>;
+}
+
+interface UserConfigShape {
+  root?: string | undefined;
+  build?: { sourcemap?: unknown } | undefined;
+}
+
+interface ResolvedConfigShape {
+  command: string;
+  base: string;
+  root: string;
+  build: { outDir: string };
+}
+
+export interface TasalioPluginOptions extends BundlerOptions {}
+
+export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
+  if (disabled(options)) return inert();
+
+  let env: Record<string, string> = {};
+  let release = '';
+  let outDir = '';
+  let base = '/';
+  let building = false;
+  const tracked = new Map<string, ChunkStamp>();
+  const repaired = new Set<string>();
+  let run: Session | null = null;
+
+  const deleting = options.deleteSourcemapsAfterUpload ?? options.uploadSourcemaps !== false;
+  const stamping = options.injectDebugIds !== false;
+
+  return {
+    name: 'tasalio',
+
+    async config(rawConfig: unknown, rawEnv: unknown) {
+      const userConfig = rawConfig as UserConfigShape;
+      const { command, mode } = rawEnv as { command: string; mode: string };
+
+      // loadEnv is imported lazily so this module stays importable outside a Vite process.
+      const { loadEnv } = await import('vite');
+      env = loadEnv(mode, userConfig.root ?? process.cwd(), 'TASALIO_');
+      // Only a build needs a release, and resolving one can shell out to git — not something to do
+      // on every dev-server start.
+      release = options.release ?? (command === 'build' ? detectRelease({ ...process.env, ...env }) : '');
+
+      const define = {
+        'import.meta.env.TASALIO_KEY': JSON.stringify(env['TASALIO_KEY'] ?? ''),
+        'import.meta.env.TASALIO_HOST': JSON.stringify(env['TASALIO_HOST'] ?? ''),
+        'import.meta.env.TASALIO_ENVIRONMENT': JSON.stringify(env['TASALIO_ENVIRONMENT'] ?? ''),
+        'import.meta.env.TASALIO_RELEASE': JSON.stringify(release),
+      };
+
+      if (command !== 'build') return { define };
+
+      const chosen = userConfig.build?.sourcemap;
+
+      if (chosen === 'inline') {
+        console.warn(
+          '[tasalio] build.sourcemap is "inline", so the maps are inside the chunks and cannot be uploaded. Use true or "hidden".',
+        );
+
+        return { define };
+      }
+
+      if (chosen === false) {
+        console.warn('[tasalio] build.sourcemap is false, so there is nothing to upload and no frame will resolve.');
+
+        return { define };
+      }
+
+      // 'hidden': maps exist for the upload, chunks carry no sourceMappingURL comment. Forced over
+      // an explicit `true` only while the maps are being deleted afterwards — a comment pointing at
+      // a file that is about to be removed is a 404 in every devtools session. Keep the maps
+      // (`deleteSourcemapsAfterUpload: false`) and `true` is left exactly as configured.
+      if (chosen === undefined || (chosen === true && deleting)) {
+        return { define, build: { sourcemap: 'hidden' as const } };
+      }
+
+      return { define };
+    },
+
+    configResolved(raw: unknown) {
+      const resolved = raw as ResolvedConfigShape;
+
+      building = resolved.command === 'build';
+      base = resolved.base;
+      outDir = isAbsolute(resolved.build.outDir) ? resolved.build.outDir : join(resolved.root, resolved.build.outDir);
+    },
+
+    buildStart() {
+      if (!building) return;
+
+      tracked.clear();
+      repaired.clear();
+      if (options.release === undefined && (env['TASALIO_RELEASE'] ?? '') === '') {
+        release = detectRelease({ ...process.env, ...env });
+      }
+      run = session({ urlPrefix: base, ...options, release }, { ...process.env, ...env });
+    },
+
+    renderChunk: {
+      order: 'post',
+      handler(this: unknown, code: string, chunk: unknown) {
+        if (!building || !stamping) return null;
+
+        return stampChunk(code, chunk, tracked, this);
+      },
+    },
+
+    generateBundle: {
+      order: 'pre',
+      handler(_options: unknown, bundle: Record<string, unknown>) {
+        if (!building) return;
+
+        repairChunks(bundle, tracked);
+      },
+    },
+
+    async writeBundle(rawOptions: unknown, bundle: Record<string, unknown>) {
+      if (!building) return;
+
+      const dir = directoryOf(rawOptions) || outDir;
+      if (dir === '') return;
+
+      // The maps are written again from the bundle, because Rollup emits a chunk's map from the
+      // reference it captured while rendering — an edit made in `generateBundle` reaches every
+      // other plugin and never reaches the file.
+      await writeMaps(dir, bundle, tracked, repaired);
+
+      // `buildStart` normally creates it; a plugin added to an already-running build might not
+      // have seen that hook, and an upload that silently does not happen is the whole problem.
+      run ??= session({ urlPrefix: base, ...options, release }, { ...process.env, ...env });
+
+      await run.upload(dir);
+      await run.cleanup();
+    },
+
+    async closeBundle() {
+      await run?.cleanup();
+    },
+  };
+}
+
+function inert(): VitePlugin {
+  return {
+    name: 'tasalio',
+    config: async () => ({ define: {} }),
+    configResolved: () => {},
+    buildStart: () => {},
+    renderChunk: { order: 'post', handler: () => null },
+    generateBundle: { order: 'pre', handler: () => {} },
+    writeBundle: async () => {},
+    closeBundle: async () => {},
+  };
+}
+
+function directoryOf(rawOptions: unknown): string {
+  const dir = (rawOptions as { dir?: unknown } | null)?.dir;
+  if (typeof dir !== 'string' || dir === '') return '';
+
+  return isAbsolute(dir) ? dir : join(process.cwd(), dir);
+}
