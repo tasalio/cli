@@ -4,3 +4,4 @@
 
 # npm pack output, produced by the pre-publish install test.
 *.tgz
+.spec/

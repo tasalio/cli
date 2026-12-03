@@ -1,0 +1,7 @@
+{
+  "name": "tasalio-e2e-vite",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "devDependencies": { "@tasalio/cli": "file:../../tasalio-cli.tgz", "vite": "^7.0.0" }
+}
