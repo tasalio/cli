@@ -1,4 +1,5 @@
 import { readFile, stat, writeFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 
 import {
   commentDebugId,
@@ -10,7 +11,7 @@ import {
   mapDebugId,
   snippetCount,
 } from '../debug-id.js';
-import { discover, isEmptyMap, type DiscoverOptions } from '../discover.js';
+import { allFiles, discover, isEmptyMap, type DiscoverOptions } from '../discover.js';
 import { MAX_READ_BYTES } from '../limits.js';
 
 export interface InjectResult {
@@ -92,6 +93,15 @@ export async function inject(
     }
 
     log(`  ${artifact.relative}  ${debugId}`);
+  }
+
+  if (injected > 0) {
+    // Hashes taken of the chunks before this run are now stale, and a stale hash blocks the file.
+    for (const file of await allFiles(root).catch(() => [])) {
+      const stale =
+        basename(file) === 'ngsw.json' ? 'Angular\'s service worker' : file.endsWith('.html') && /\sintegrity=/.test(await readFile(file, 'utf8').catch(() => '')) ? 'subresource integrity' : null;
+      if (stale !== null) warnings.push(`${file} holds ${stale} hashes taken before the chunks were stamped; stamp in the bundler with a plugin, or regenerate it after this.`);
+    }
   }
 
   return { injected, skipped, adopted, repaired, withoutMaps, empty, invalid, warnings };
