@@ -367,7 +367,7 @@ function describe(status: number, payload: Record<string, unknown>, raw: string)
         'That key cannot upload source maps.',
         status,
         code,
-        `Source-map upload needs a key with the "${REQUIRED_SCOPE}" scope. A write key is not enough — create one in project settings.`,
+        `Source-map upload needs a key with the "${REQUIRED_SCOPE}" scope; write and otlp keys cannot. Create one in project settings, or run tasalio login.`,
       );
 
     case 'missing_api_key':
