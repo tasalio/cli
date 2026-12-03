@@ -62,6 +62,8 @@ async function perform(steps: Step[], host: string, logged: string[]): Promise<u
   for (const step of steps) {
     if (step.do === 'value') return step.args?.[0];
     if (step.do === 'throw') throw new Error(String(step.args?.[0]));
+    // Every ping is awaited when it is made, so there is nothing queued to flush.
+    if (step.do === 'flush') continue;
 
     let call: Promise<unknown>;
     if (step.do === 'withHeartbeat') {
