@@ -72,6 +72,6 @@
     "webpack": { "optional": true }
   },
   "engines": { "node": ">=22" },
-  "packageManager": "pnpm@10.0.0",
+  "packageManager": "pnpm@12.3.4",
   "publishConfig": { "access": "public", "provenance": true }
 }
