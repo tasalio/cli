@@ -225,7 +225,7 @@ describe('agent commands', () => {
     expect(session?.refreshToken).toBe('rt_2');
     expect(out.join('\n')).toContain('Signed in (read and write)');
     // A refresh token is as good as a password to the workspace.
-    expect((await stat(credentials)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect((await stat(credentials)).mode & 0o777).toBe(0o600);
   });
 
   it('makes a source-map key for this machine on sign-in, and keeps it private', async () => {
