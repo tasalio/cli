@@ -108,14 +108,22 @@ describe('inject', () => {
     expect(insertionOffset('"a"\n.trim();\n')).toBe(0);
   });
 
-  it('appends when the prologue does not end at a line boundary, and says so', () => {
-    // Minified CJS: the directive and the entire module share one line, so there is no insertion
-    // point that neither moves a column nor splits the line. Appending is what this always did.
-    const { code, line } = inject('"use strict";var a=1,b=2;', ID);
+  it('puts the snippet on a new first line after a copy of a same-line prologue', () => {
+    // Minified CJS: the directive and the whole module share one line. Appending would leave a
+    // chunk that throws at load time without its id.
+    const { code, line } = inject('#!/usr/bin/env node\n"use client";"use strict";var a=1,b=2;', ID);
+
+    expect(line).toBe(1);
+    const lines = code.split('\n');
+    expect(lines[1]).toMatch(/^"use client";"use strict";!function/);
+    expect(lines[2]).toBe('"use client";"use strict";var a=1,b=2;');
+  });
+
+  it('still appends when the prologue line also holds a comment it cannot repeat safely', () => {
+    const { code, line } = inject('/* a\n b */ "use strict";var a=1;', ID);
 
     expect(line).toBeNull();
-    expect(code.startsWith('"use strict";var a=1,b=2;')).toBe(true);
-    expect(code).toContain(REGISTRY_GLOBAL);
+    expect(code.startsWith('/* a\n b */ "use strict";var a=1;')).toBe(true);
   });
 
   it('adds only the missing half when a bundler already wrote the comment', () => {

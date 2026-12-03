@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 
 import { detectRelease, disabled, session, type BundlerOptions, type Session } from './bundler/core.js';
-import { repairChunks, stampChunk, writeMaps, type ChunkStamp } from './bundler/rollup.js';
+import { fillPlaceholders, isRolldown, isWatching, repairChunks, stampChunk, withBanner, writeMaps, type ChunkStamp } from './bundler/rollup.js';
 
 export interface VitePlugin {
   name: string;
@@ -11,12 +11,13 @@ export interface VitePlugin {
   }>;
   configResolved(resolved: unknown): void;
   buildStart(): void;
+  outputOptions(this: unknown, options: Record<string, unknown>): Record<string, unknown> | null;
   renderChunk: {
     order: 'post';
     handler(this: unknown, code: string, chunk: unknown): { code: string; map: null } | null;
   };
   generateBundle: { order: 'pre'; handler(options: unknown, bundle: Record<string, unknown>): void };
-  writeBundle(options: unknown, bundle: Record<string, unknown>): Promise<void>;
+  writeBundle: { sequential: true; order: 'post'; handler(this: unknown, options: unknown, bundle: Record<string, unknown>): Promise<void> };
   closeBundle(): Promise<void>;
 }
 
@@ -118,6 +119,10 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
       run = session({ urlPrefix: base, ...options, release }, { ...process.env, ...env });
     },
 
+    outputOptions(this: unknown, output: Record<string, unknown>) {
+      return building && stamping && isRolldown(this) ? withBanner(output) : null;
+    },
+
     renderChunk: {
       order: 'post',
       handler(this: unknown, code: string, chunk: unknown) {
@@ -132,27 +137,33 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
       handler(_options: unknown, bundle: Record<string, unknown>) {
         if (!building) return;
 
+        fillPlaceholders(bundle, tracked);
         repairChunks(bundle, tracked);
       },
     },
 
-    async writeBundle(rawOptions: unknown, bundle: Record<string, unknown>) {
-      if (!building) return;
+    // Sequential and last, so another plugin's `writeBundle` has read the maps before they go.
+    writeBundle: {
+      sequential: true,
+      order: 'post',
+      async handler(this: unknown, rawOptions: unknown, bundle: Record<string, unknown>) {
+        if (!building) return;
 
-      const dir = directoryOf(rawOptions) || outDir;
-      if (dir === '') return;
+        const dir = directoryOf(rawOptions) || outDir;
+        if (dir === '') return;
 
-      // The maps are written again from the bundle, because Rollup emits a chunk's map from the
-      // reference it captured while rendering — an edit made in `generateBundle` reaches every
-      // other plugin and never reaches the file.
-      await writeMaps(dir, bundle, tracked, repaired);
+        // The maps are written again from the bundle, because Rollup emits a chunk's map from the
+        // reference it captured while rendering — an edit made in `generateBundle` reaches every
+        // other plugin and never reaches the file.
+        await writeMaps(dir, bundle, tracked, repaired);
 
-      // `buildStart` normally creates it; a plugin added to an already-running build might not
-      // have seen that hook, and an upload that silently does not happen is the whole problem.
-      run ??= session({ urlPrefix: base, ...options, release }, { ...process.env, ...env });
+        // `buildStart` normally creates it; a plugin added to an already-running build might not
+        // have seen that hook, and an upload that silently does not happen is the whole problem.
+        run ??= session({ urlPrefix: base, ...options, release }, { ...process.env, ...env });
 
-      await run.upload(dir);
-      await run.cleanup();
+        await run.upload(dir, isWatching(this));
+        await run.cleanup();
+      },
     },
 
     async closeBundle() {
@@ -167,9 +178,10 @@ function inert(): VitePlugin {
     config: async () => ({ define: {} }),
     configResolved: () => {},
     buildStart: () => {},
+    outputOptions: () => null,
     renderChunk: { order: 'post', handler: () => null },
     generateBundle: { order: 'pre', handler: () => {} },
-    writeBundle: async () => {},
+    writeBundle: { sequential: true, order: 'post', handler: async () => {} },
     closeBundle: async () => {},
   };
 }

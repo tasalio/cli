@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
-import { setDebugIdComment, shiftMappings } from '../debug-id.js';
+import { deriveDebugId, registrationSnippet, setDebugIdComment, shiftMappings } from '../debug-id.js';
 import { discover } from '../discover.js';
 import { disabled, session, stamp, type BundlerOptions } from './core.js';
 
@@ -10,6 +10,7 @@ export type { BundlerOptions } from './core.js';
 export interface RollupPlugin {
   name: string;
   buildStart(): void;
+  outputOptions(this: unknown, options: Record<string, unknown>): Record<string, unknown> | null;
   renderChunk: {
     order: 'post';
     handler(this: unknown, code: string, chunk: unknown): { code: string; map: null } | null;
@@ -18,7 +19,11 @@ export interface RollupPlugin {
     order: 'pre';
     handler(options: unknown, bundle: Record<string, unknown>): void;
   };
-  writeBundle(options: { dir?: string; file?: string }, bundle: Record<string, unknown>): Promise<void>;
+  writeBundle: {
+    sequential: true;
+    order: 'post';
+    handler(this: unknown, options: { dir?: string; file?: string }, bundle: Record<string, unknown>): Promise<void>;
+  };
   closeBundle(): Promise<void>;
 }
 
@@ -35,8 +40,43 @@ interface ChunkShape {
   map?: { mappings?: unknown } | null;
 }
 
-function prependable(context: unknown): boolean {
-  return (context as { meta?: { rolldownVersion?: unknown } } | undefined)?.meta?.rolldownVersion === undefined;
+export function isRolldown(context: unknown): boolean {
+  return (context as { meta?: { rolldownVersion?: unknown } } | undefined)?.meta?.rolldownVersion !== undefined;
+}
+
+export function isWatching(context: unknown): boolean {
+  return (context as { meta?: { watchMode?: unknown } } | undefined)?.meta?.watchMode === true;
+}
+
+/**
+ * Rolldown minifies after `renderChunk`, so a line inserted there breaks the map. Its `postBanner`
+ * is added after minification and shifts the map itself, so the snippet goes there with a
+ * placeholder of the id's width, and `generateBundle` swaps in the id derived from the final code.
+ */
+const PLACEHOLDER = 'tasalio0-dbid-4000-8000-placeholder0';
+
+export function withBanner(options: Record<string, unknown>): Record<string, unknown> {
+  const own = options['postBanner'];
+
+  return {
+    ...options,
+    postBanner: async (chunk: unknown) => {
+      const theirs = typeof own === 'function' ? await (own as (c: unknown) => unknown)(chunk) : own;
+
+      return theirs === undefined || theirs === null || theirs === '' ? registrationSnippet(PLACEHOLDER) : `${registrationSnippet(PLACEHOLDER)}\n${String(theirs)}`;
+    },
+  };
+}
+
+export function fillPlaceholders(bundle: Record<string, unknown>, tracked: Map<string, ChunkStamp>): void {
+  for (const asset of Object.values(bundle)) {
+    const chunk = asset as ChunkShape;
+    if (chunk.type !== 'chunk' || typeof chunk.code !== 'string' || !chunk.code.includes(PLACEHOLDER)) continue;
+
+    const debugId = deriveDebugId(chunk.code);
+    chunk.code = chunk.code.split(PLACEHOLDER).join(debugId);
+    tracked.set(keyOf(chunk), { debugId, line: null });
+  }
 }
 
 function keyOf(chunk: ChunkShape): string {
@@ -50,7 +90,8 @@ export function stampChunk(
   context?: unknown,
 ): { code: string; map: null } | null {
   const chunk = (rawChunk ?? {}) as ChunkShape;
-  const stamped = stamp(code, { prepend: prependable(context) });
+  if (isRolldown(context)) return null;
+  const stamped = stamp(code);
 
   tracked.set(keyOf(chunk), { debugId: stamped.debugId, line: stamped.line });
 
@@ -144,6 +185,10 @@ export function tasalioRollup(options: BundlerOptions = {}): RollupPlugin {
       repaired.clear();
     },
 
+    outputOptions(this: unknown, output: Record<string, unknown>) {
+      return stamping && isRolldown(this) ? withBanner(output) : null;
+    },
+
     renderChunk: {
       order: 'post',
       handler(this: unknown, code: string, chunk: unknown) {
@@ -154,20 +199,26 @@ export function tasalioRollup(options: BundlerOptions = {}): RollupPlugin {
     generateBundle: {
       order: 'pre',
       handler(_options: unknown, bundle: Record<string, unknown>) {
+        fillPlaceholders(bundle, tracked);
         repairChunks(bundle, tracked);
       },
     },
 
-    async writeBundle(output: { dir?: string; file?: string }, bundle: Record<string, unknown>): Promise<void> {
-      const dir = outputDir(output);
-      if (dir === '') return;
+    // Sequential and last, so another plugin's `writeBundle` has read the maps before they go.
+    writeBundle: {
+      sequential: true,
+      order: 'post',
+      async handler(this: unknown, output: { dir?: string; file?: string }, bundle: Record<string, unknown>): Promise<void> {
+        const dir = outputDir(output);
+        if (dir === '') return;
 
-      await writeMaps(dir, bundle, tracked, repaired);
-      await run.upload(dir);
-      // Deleting here rather than only in `closeBundle`, because `closeBundle` fires only when the
-      // caller closes the bundle — Vite and the Rollup CLI do, `rollup.rollup().write()` does not.
-      // Leaving the maps in a public directory on that path is the exact leak this deletes.
-      await run.cleanup();
+        await writeMaps(dir, bundle, tracked, repaired);
+        await run.upload(dir, isWatching(this));
+        // Deleting here rather than only in `closeBundle`, because `closeBundle` fires only when the
+        // caller closes the bundle — Vite and the Rollup CLI do, `rollup.rollup().write()` does not.
+        // Leaving the maps in a public directory on that path is the exact leak this deletes.
+        await run.cleanup();
+      },
     },
 
     async closeBundle(): Promise<void> {
@@ -180,9 +231,10 @@ function inert(): RollupPlugin {
   return {
     name: 'tasalio',
     buildStart() {},
+    outputOptions: () => null,
     renderChunk: { order: 'post', handler: () => null },
     generateBundle: { order: 'pre', handler: () => {} },
-    writeBundle: async () => {},
+    writeBundle: { sequential: true, order: 'post', handler: async () => {} },
     closeBundle: async () => {},
   };
 }

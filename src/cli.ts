@@ -462,6 +462,7 @@ async function runUpload(directory: string, config: Resolved, key: string, ctx: 
       ...(config.maxRetries === undefined ? {} : { maxRetries: config.maxRetries }),
       ...(config.deadlineMs === undefined ? {} : { deadlineMs: config.deadlineMs }),
       ...(Object.keys(config.headers).length === 0 ? {} : { headers: config.headers }),
+      ...(config.debug ? { debug: (line: string) => out.warn(`[debug] ${line}`) } : {}),
     },
     out.say,
     out.warn,
@@ -472,7 +473,7 @@ async function runUpload(directory: string, config: Resolved, key: string, ctx: 
   }
 
   let deleted = 0;
-  if (ctx.flags.get('delete-after') === true && !config.dryRun) deleted = await removeMaps(directory, summary.storedMaps, out.warn);
+  if (ctx.flags.get('delete-after') === true && !config.dryRun) deleted = (await removeMaps(directory, summary.storedMaps, (line) => out.warn(`WARNING: ${line}`))).removed;
 
   const { storedMaps, limits: _limits, ...counts } = summary;
   out.emit({ type: 'sourcemaps.upload', release, ...counts, deleted, dryRun: config.dryRun });

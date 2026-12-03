@@ -663,3 +663,75 @@ describe('a transient failure', () => {
     );
   }, 30_000);
 });
+
+describe('one bad file in a build', () => {
+  const chunk = (n: number): Record<string, string> => ({
+    [`c${n}.js`]: `run(${n})\n//# sourceMappingURL=c${n}.js.map`,
+    [`c${n}.js.map`]: `{"version":3,"sources":["c${n}.ts"],"mappings":"AAAA"}`,
+  });
+
+  it('halves a batch the server answers 413 to, down to one map, and skips only the one that never fits', async () => {
+    await withServer(
+      (captured) =>
+        captured.files.length > 1 || captured.urls[0] === '~/c3.js'
+          ? { status: 413, body: { error: 'payload_too_large' } }
+          : { status: 201, body: { stored: 1 } },
+      async (host, seen) => {
+        const dir = await fixture({ ...chunk(0), ...chunk(1), ...chunk(2), ...chunk(3) });
+        const warnings: string[] = [];
+        const summary = await upload(dir, { host, key: 'k', release: 'r1', urlPrefix: '~/', dryRun: false }, silent, (l) => warnings.push(l));
+
+        expect(seen.filter((c) => c.files.length === 1 && c.urls[0] !== '~/c3.js').map((c) => c.urls[0]).sort()).toEqual(['~/c0.js', '~/c1.js', '~/c2.js']);
+        expect(summary).toMatchObject({ uploaded: 3, stored: 3, oversized: 1 });
+        expect(summary.storedMaps.map((m) => m.map).some((m) => m.endsWith('c3.js.map'))).toBe(false);
+        expect(warnings.join('\n')).toContain('c3.js.map');
+      },
+    );
+  });
+
+  it('does not split a quota refusal, which no smaller batch fixes', async () => {
+    await withServer(
+      () => ({ status: 413, body: { error: 'quota_exceeded', quota_bytes: 1, used_bytes: 1 } }),
+      async (host, seen) => {
+        const dir = await fixture({ ...chunk(0), ...chunk(1) });
+        await expect(upload(dir, { host, key: 'k', release: 'r1', urlPrefix: '~/', dryRun: false }, silent)).rejects.toMatchObject({ code: 'quota_exceeded' });
+        expect(seen).toHaveLength(1);
+      },
+    );
+  });
+
+  it('uploads the rest when one map is not JSON, and counts that one', async () => {
+    await withServer(
+      () => ({ status: 201, body: { stored: 2 } }),
+      async (host, seen) => {
+        const dir = await fixture({ ...chunk(0), ...chunk(1), 'bad.js': 'x()\n//# sourceMappingURL=bad.js.map', 'bad.js.map': '{"version":3,' });
+        const warnings: string[] = [];
+        const summary = await upload(dir, { host, key: 'k', release: 'r1', urlPrefix: '~/', dryRun: false }, silent, (l) => warnings.push(l));
+
+        expect(seen[0]!.urls.sort()).toEqual(['~/c0.js', '~/c1.js']);
+        expect(summary).toMatchObject({ uploaded: 2, invalid: 1 });
+        expect(warnings.join('\n')).toMatch(/bad\.js\.map.*source map/);
+        expect(warnings.join('\n')).toMatch(/bad\.js: its source map could not be read/);
+      },
+    );
+  });
+
+  it('skips a map too large to read by its size on disk, without reading it', async () => {
+    await withServer(
+      () => ({ status: 201, body: { stored: 1 } }),
+      async (host, seen) => {
+        const dir = await fixture({ ...chunk(0), 'huge.js': 'x()\n//# sourceMappingURL=huge.js.map' });
+        // Sparse, so the test writes nothing; not JSON either, which proves it was never parsed.
+        const { truncate } = await import('node:fs/promises');
+        await writeFile(join(dir, 'huge.js.map'), '');
+        await truncate(join(dir, 'huge.js.map'), 105_000_000);
+        const warnings: string[] = [];
+        const summary = await upload(dir, { host, key: 'k', release: 'r1', urlPrefix: '~/', dryRun: false }, silent, (l) => warnings.push(l));
+
+        expect(seen[0]!.urls).toEqual(['~/c0.js']);
+        expect(summary).toMatchObject({ uploaded: 1, oversized: 1, invalid: 0 });
+        expect(warnings.join('\n')).toContain('huge.js.map is 100.1 MB');
+      },
+    );
+  });
+});

@@ -305,4 +305,42 @@ describe('a build while ingest is down', () => {
     },
     60_000,
   );
+
+  it(
+    'uploads the first esbuild build and not the rebuilds after it',
+    async () => {
+      const root = await project();
+      let uploads = 0;
+      const server: Server = createServer((request, response) => {
+        request.resume();
+        request.on('end', () => {
+          if (!(request.url ?? '').endsWith('/check')) uploads += 1;
+          response.writeHead((request.url ?? '').endsWith('/check') ? 200 : 201, { 'content-type': 'application/json' }).end('{"stored":[]}');
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const host = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const esbuild = await import('esbuild');
+      const ctx = await esbuild.context({
+        entryPoints: [join(root, 'src/main.js')],
+        bundle: true,
+        sourcemap: true,
+        metafile: true,
+        outfile: join(root, 'out', 'main.js'),
+        plugins: [tasalioEsbuild({ key: 'tsl_sk_cli', host, release: 'r1', silent: true, deleteSourcemapsAfterUpload: false })],
+      });
+
+      try {
+        await ctx.rebuild();
+        await ctx.rebuild();
+      } finally {
+        await ctx.dispose();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+
+      expect(uploads).toBe(1);
+    },
+    60_000,
+  );
 });
