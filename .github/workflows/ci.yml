@@ -34,6 +34,21 @@ jobs:
       - name: Bundler plugins against real Vite 7 and 8, Rollup, webpack, rspack and esbuild
         run: pnpm test:bundlers
 
+  bundler-minimums:
+    name: bundlers at the oldest versions the peer ranges allow
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm add -D --save-exact rollup@3.29.5 vite@5.4.21 esbuild@0.19.12 @rspack/core@1.0.14 webpack@5.82.1
+      - run: pnpm test
+      - run: pnpm test:bundlers
+
   spec:
     runs-on: ubuntu-latest
     steps:

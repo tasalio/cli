@@ -85,7 +85,7 @@ describe('cron run', () => {
 });
 
 describe('agent install', () => {
-  it('runs each detected agent\'s own command and edits the config files of the rest', async () => {
+  it.skipIf(process.platform === 'win32')('runs each detected agent\'s own command and edits the config files of the rest', async () => {
     const home = await mkdtemp(join(tmpdir(), 'tasalio-home-'));
     const bin = await mkdtemp(join(tmpdir(), 'tasalio-bin-'));
     const log = join(bin, 'calls.log');

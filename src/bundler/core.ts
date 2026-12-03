@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
-import { sep } from 'node:path';
 
 import { upload, type StoredMap, type UploadSummary } from '../commands/upload.js';
 import { deriveDebugId, existingDebugId, inject } from '../debug-id.js';
@@ -78,7 +77,7 @@ export function environmentWarnings(
     );
   }
 
-  if (outDir.split(sep).includes('node_modules')) {
+  if (outDir.split(/[\\/]/).includes('node_modules')) {
     warnings.push(
       `The build output is inside node_modules (${outDir}). Those files are not served, so uploading their maps files them under URLs no frame will ever report.`,
     );
