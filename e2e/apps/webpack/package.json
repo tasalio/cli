@@ -1,6 +1,0 @@
-{
-  "name": "tasalio-e2e-webpack",
-  "private": true,
-  "scripts": { "build": "node build.cjs" },
-  "devDependencies": { "@tasalio/cli": "file:../../tasalio-cli.tgz", "webpack": "^5.0.0" }
-}
