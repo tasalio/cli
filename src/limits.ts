@@ -1,0 +1,13 @@
+export const MAX_FILE_BYTES = 20_971_520;
+
+export const MAX_REQUEST_BYTES = 62_914_560;
+
+export const RECOMMENDED_BATCH_BYTES = 16_777_216;
+
+export const CONSERVATIVE_BATCH_BYTES = 6_000_000;
+
+export const MAX_NAME_BYTES = 64;
+
+export const REQUIRED_SCOPE = 'cli';
+
+export const DEFAULT_HOST = 'https://in.tasalio.com';
