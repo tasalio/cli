@@ -735,3 +735,37 @@ describe('one bad file in a build', () => {
     );
   });
 });
+
+describe('a React Native bundle', () => {
+  const ID = '81ad709a-4380-4a2f-99da-beadf6255564';
+  // What Hermes leaves: bytecode whose string table still holds the id's literal, and a map without it.
+  const hbc = `Æ\u001f¼\u0003\u0000\u0000tasalio-dbid-${ID}\u0000_tasalioDebugIds\u0000`;
+
+  it('files the Hermes map under the id read from the bytecode, and never edits the bytecode', async () => {
+    await withServer(
+      () => ({ status: 201, body: { stored: 1 } }),
+      async (host, seen) => {
+        const dir = await fixture({ 'index.android.bundle': hbc, 'index.android.bundle.map': '{"version":3,"sources":["App.tsx"],"mappings":"AAAA"}' });
+        const summary = await upload(
+          dir,
+          { host, key: 'k', release: '1.2.0+42', urlPrefix: '~/', dryRun: false, files: [{ file: join(dir, 'index.android.bundle'), map: join(dir, 'index.android.bundle.map'), relative: 'index.android.bundle' }] },
+          silent,
+        );
+
+        expect(summary.uploaded).toBe(1);
+        expect(seen[0]).toMatchObject({ release: '1.2.0+42', debugIds: [ID], urls: ['~/index.android.bundle'] });
+        expect(JSON.parse(seen[0]!.files[0]!)).toMatchObject({ debugId: ID });
+        const { readFile } = await import('node:fs/promises');
+        expect(await readFile(join(dir, 'index.android.bundle'), 'utf8')).toBe(hbc);
+      },
+    );
+  });
+
+  it('leaves bytecode alone in a directory walk too', async () => {
+    const dir = await fixture({ 'main.hbc': hbc, 'main.hbc.map': '{"version":3,"sources":["App.tsx"],"mappings":"AAAA"}' });
+    await inject(dir, silent, { extensions: ['hbc'] });
+    const { readFile } = await import('node:fs/promises');
+
+    expect(await readFile(join(dir, 'main.hbc'), 'utf8')).toBe(hbc);
+  });
+});

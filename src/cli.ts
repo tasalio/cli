@@ -1,3 +1,5 @@
+import { basename, dirname } from 'node:path';
+
 import { credentialsPath, load } from './agent/store.js';
 import { releaseSource, removeMaps } from './bundler/core.js';
 import { AGENT_COMMANDS, client, explain, mcpUrl, runAgent, storedCliKey, type Context } from './commands/agent.js';
@@ -8,6 +10,7 @@ import { installAgents } from './commands/install.js';
 import { resolvePosition } from './commands/resolve.js';
 import { check, upload } from './commands/upload.js';
 import { resolve, type Resolved } from './config.js';
+import type { Artifact } from './discover.js';
 import { loadDotEnv } from './env.js';
 import { CliError, EXIT, kindOfStatus, type Kind } from './errors.js';
 import { checkIn, cronRun, type Signal } from './heartbeat.js';
@@ -46,6 +49,8 @@ Agents
 Source maps
   sourcemaps upload <dir>   Stamp debug ids into the chunks, then send the maps.
                             --delete-after removes the maps once they are stored.
+  sourcemaps upload --bundle <file> --bundle-sourcemap <map>
+                            One React Native bundle (JavaScript or Hermes) and its map.
   sourcemaps inject <dir>   Only the stamping.
   sourcemaps check <dir>    Which maps the server already holds, and their debug ids.
   sourcemaps resolve <map> --line <n> --column <n>
@@ -99,7 +104,7 @@ const BOOLEAN_FLAGS = new Set([
 const VALUE_FLAGS = new Set([
   'key', 'release', 'dist', 'host', 'url-prefix', 'ignore', 'ext', 'concurrency', 'timeout', 'retries', 'deadline',
   'header', 'dotenv-file', 'dir', 'line', 'column', 'project', 'mcp', 'args', 'last', 'write', 'env', 'url', 'name',
-  'started-at', 'finished-at', 'to', 'file', 'label', 'rid', 'body',
+  'started-at', 'finished-at', 'to', 'file', 'label', 'rid', 'body', 'bundle', 'bundle-sourcemap',
 ]);
 
 export function parse(argv: readonly string[]): Args {
@@ -290,7 +295,10 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
     return explain(ctx, positional[2]);
   }
 
-  const directory = positional[2];
+  const bundle = text(flags, 'bundle');
+  const bundleMap = text(flags, 'bundle-sourcemap');
+  if ((bundle === undefined) !== (bundleMap === undefined)) throw new CliError('--bundle and --bundle-sourcemap go together.', 'usage');
+  const directory = positional[2] ?? (action === 'upload' && bundleMap !== undefined ? dirname(bundleMap) : undefined);
   if (!['inject', 'upload', 'check'].includes(action ?? '')) {
     throw new CliError(`Unknown sourcemaps action "${action ?? ''}". Try upload, inject, check, resolve or explain.`, 'usage');
   }
@@ -303,7 +311,7 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
     failOn(config);
     for (const warning of config.warnings) out.warn(`WARNING: ${warning}`);
 
-    return await runUpload(directory, config, key, ctx);
+    return await runUpload(directory, config, key, ctx, bundle === undefined ? undefined : [{ file: bundle, map: bundleMap!, relative: basename(bundle) }]);
   } catch (error) {
     if (flags.get('soft') !== true) throw error;
 
@@ -432,7 +440,7 @@ async function runCheck(directory: string, config: Resolved, key: string, out: O
   return missing > 0 || result.maps.length === 0 ? EXIT.failed : 0;
 }
 
-async function runUpload(directory: string, config: Resolved, key: string, ctx: Context): Promise<number> {
+async function runUpload(directory: string, config: Resolved, key: string, ctx: Context, files?: Artifact[]): Promise<number> {
   const { out, env } = ctx;
   const release = config.release === '' ? releaseSource(env).release : config.release;
   if (config.release === '' && release !== '') out.say(`Release not given; using ${release}.`);
@@ -463,6 +471,7 @@ async function runUpload(directory: string, config: Resolved, key: string, ctx: 
       ...(config.deadlineMs === undefined ? {} : { deadlineMs: config.deadlineMs }),
       ...(Object.keys(config.headers).length === 0 ? {} : { headers: config.headers }),
       ...(config.debug ? { debug: (line: string) => out.warn(`[debug] ${line}`) } : {}),
+      ...(files === undefined ? {} : { files }),
     },
     out.say,
     out.warn,

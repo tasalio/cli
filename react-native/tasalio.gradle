@@ -1,0 +1,26 @@
+// Applied from android/app/build.gradle. After React Native builds a release bundle, uploads its
+// source map to Tasalio. An upload problem never fails the build.
+def tasalioCli = new File(buildscript.sourceFile.parentFile, '../dist/bin.js').canonicalPath
+
+afterEvaluate {
+    tasks.matching { it.name ==~ /createBundle.+JsAndAssets/ && !it.name.contains('Debug') }.configureEach { bundleTask ->
+        bundleTask.doLast {
+            def name = bundleTask.bundleAssetName.get()
+            def bundle = new File(bundleTask.jsBundleDir.get().asFile, name)
+            def map = new File(bundleTask.jsSourceMapsDir.get().asFile, "${name}.map")
+            def config = android.defaultConfig
+            def release = System.getenv('TASALIO_RELEASE') ?: "${config.versionName}+${config.versionCode}"
+            if (System.getenv('TASALIO_DISABLE') == '1') return
+            if (!map.exists()) {
+                logger.warn("[tasalio] no source map at ${map}; nothing uploaded")
+                return
+            }
+            // Run from the project, not the Gradle daemon's working directory.
+            def process = new ProcessBuilder('node', tasalioCli, 'sourcemaps', 'upload', '--bundle', bundle.path,
+                    '--bundle-sourcemap', map.path, '--release', release, '--soft')
+                    .directory(rootProject.projectDir.parentFile).redirectErrorStream(true).start()
+            process.inputStream.eachLine { logger.lifecycle(it) }
+            process.waitFor()
+        }
+    }
+}
