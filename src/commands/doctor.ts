@@ -69,7 +69,7 @@ async function checkKey(host: string, key: string, timeoutMs: number): Promise<C
     return { name, ok: false, detail: `${shown} is unknown or revoked` };
   }
   if (code === 'cli_scope_required') {
-    return { name, ok: false, detail: `${shown} lacks the "${REQUIRED_SCOPE}" scope; a write key cannot upload source maps` };
+    return { name, ok: false, detail: `${shown} lacks the "${REQUIRED_SCOPE}" scope, so it cannot upload source maps` };
   }
   // The release is checked after the key and its scope, so being refused for it means both passed.
   if (code === 'missing_release') return { name, ok: true, detail: `${shown} may upload source maps` };

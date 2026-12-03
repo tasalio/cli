@@ -478,7 +478,7 @@ describe('rejections are actionable', () => {
         ).rejects.toMatchObject({
           code: 'cli_scope_required',
           // The distinction that saves an afternoon: the key is fine, the scope is not.
-          hint: expect.stringContaining('write key is not enough'),
+          hint: expect.stringContaining('write and otlp keys cannot'),
         });
       },
     );
