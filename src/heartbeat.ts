@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { randomUUID } from 'node:crypto';
 
 import { reason, send } from './http.js';
@@ -75,8 +76,14 @@ export async function cronRun(token: string, command: readonly string[], options
   };
 
   const [file, ...args] = command;
-  const outcome = await new Promise<{ code: number | null; error?: Error }>((resolve) => {
+  const outcome = await new Promise<{ code: number | null; signal?: NodeJS.Signals | null; error?: Error }>((resolve) => {
     const child = spawn(file!, args, { stdio: ['inherit', 'pipe', 'pipe'] });
+    // A CI cancel or `docker stop` reaches the job too, and the run is still reported.
+    const forward = (signal: NodeJS.Signals): void => void child.kill(signal);
+    for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, forward);
+    child.on('close', () => {
+      for (const signal of ['SIGINT', 'SIGTERM'] as const) process.off(signal, forward);
+    });
     child.stdout.on('data', (chunk: Buffer) => {
       (options.toStderr === true ? process.stderr : process.stdout).write(chunk);
       keep(chunk);
@@ -86,7 +93,7 @@ export async function cronRun(token: string, command: readonly string[], options
       keep(chunk);
     });
     child.on('error', (error) => resolve({ code: null, error }));
-    child.on('close', (code) => resolve({ code }));
+    child.on('close', (code, signal) => resolve({ code, signal }));
   });
 
   if (outcome.error !== undefined) {
@@ -97,9 +104,10 @@ export async function cronRun(token: string, command: readonly string[], options
 
   const body = tail.toString('utf8');
   if (outcome.code === null) {
-    await checkIn(token, 'fail', { ...options, runId, body: `${body}\n${file} was killed by a signal` });
+    const signal = outcome.signal ?? 'a signal';
+    await checkIn(token, 'fail', { ...options, runId, body: `${body}\n${file} was killed by ${signal}` });
 
-    return { exitCode: 1, runId };
+    return { exitCode: 128 + (constants.signals[outcome.signal as NodeJS.Signals] ?? 0), runId };
   }
   await checkIn(token, Math.min(outcome.code, 255), { ...options, runId, body });
 
