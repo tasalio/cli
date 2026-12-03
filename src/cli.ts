@@ -71,14 +71,15 @@ Options
   --dist, --url-prefix <p>, --ignore <glob>, --ext js,mjs, --no-inject, --no-rewrite-sources,
   --dry-run, --concurrency, --timeout, --retries, --deadline, --header "Name: value",
   --dotenv-file <path>, --quiet, --debug
-  --strict            A failed upload exits non-zero even in CI, and warnings exit 1.
+  --soft              A failed upload warns and exits 0, so the deploy carries on.
+  --strict            Warnings from an upload that worked exit 1 too.
 
 $TASALIO_TOKEN signs agent commands in without "login". There is no telemetry.
 
 Exit codes
   0 fine   1 failed   2 usage   3 a person must act   4 not signed in or key refused
   5 not allowed (scope or role)   6 rate limited   7 network
-  In CI, a failed "sourcemaps upload" exits 0 after a WARNING unless --strict or --json.
+  A failed "sourcemaps upload" exits by its cause; with --soft it warns and exits 0.
 `;
 
 export interface Args {
@@ -91,7 +92,7 @@ export interface Args {
 const REPEATABLE = new Set(['ignore', 'header']);
 
 const BOOLEAN_FLAGS = new Set([
-  'json', 'dry-run', 'no-inject', 'no-rewrite-sources', 'strict', 'no-strict', 'quiet', 'debug', 'help', 'h',
+  'json', 'dry-run', 'no-inject', 'no-rewrite-sources', 'strict', 'no-strict', 'soft', 'quiet', 'debug', 'help', 'h',
   'version', 'v', 'wait', 'device', 'no-browser', 'delete-after',
 ]);
 
@@ -304,14 +305,12 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
 
     return await runUpload(directory, config, key, ctx);
   } catch (error) {
-    const soft = truthy(env.CI) && !out.json && !config.strict;
-    if (!soft) throw error;
+    if (flags.get('soft') !== true) throw error;
 
     // One fixed line first, so a log search finds every deploy that went out without its maps.
     out.warn('WARNING: source maps were not uploaded.');
     report(error, out);
-    out.warn('Errors from this release keep their minified stack traces until the maps are uploaded.');
-    out.warn('Exiting 0 so the deploy carries on. Pass --strict, or set TASALIO_STRICT=1, to fail instead.');
+    out.warn('Errors from this release keep their minified stack traces until the maps are uploaded. Exiting 0 because of --soft.');
 
     return 0;
   }
@@ -323,10 +322,6 @@ function optional<K extends string>(name: K, value: string | undefined): Partial
 
 function failOn(config: Resolved): void {
   if (config.errors.length > 0) throw new CliError(config.errors.join('\n'), 'usage');
-}
-
-function truthy(value: string | undefined): boolean {
-  return ['1', 'true', 'yes', 'on'].includes((value ?? '').trim().toLowerCase());
 }
 
 async function cron(action: string | undefined, token: string | undefined, word: string | undefined, rest: string[], ctx: Context): Promise<number> {

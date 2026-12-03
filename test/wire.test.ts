@@ -251,7 +251,7 @@ describe('tidying sources for the server', () => {
 
 describe('the retry policy', () => {
   it('retries what a proxy or a restarting app produces, and nothing a 4xx means', () => {
-    expect([...RETRIABLE_STATUS].sort((a, b) => a - b)).toEqual([429, 502, 503, 504, 507, 524]);
+    expect([...RETRIABLE_STATUS].sort((a, b) => a - b)).toEqual([408, 429, 500, 502, 503, 504, 507, 524]);
     expect(RETRIABLE_STATUS.has(400)).toBe(false);
     expect(RETRIABLE_STATUS.has(403)).toBe(false);
   });
