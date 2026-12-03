@@ -64,7 +64,7 @@ npm i -D @tasalio/cli      # or run it once: npx @tasalio/cli <command>
 
 ## Source maps from your bundler
 
-Each plugin stamps a debug id into every chunk and its map, uploads the maps when the build ends, then deletes them from the output. It reads `TASALIO_CLI_KEY` (a key with the `cli` scope) and the release from `TASALIO_RELEASE` or the CI commit. Turn on source maps in the bundler; `hidden` maps are best. A failed upload never fails the build unless you pass `strict: true`.
+Each plugin stamps a debug id into every chunk and its map, uploads the maps when the build ends, then deletes them from the output. It reads `TASALIO_CLI_KEY` (a key with the `cli` scope) and the release from `TASALIO_RELEASE` or the CI commit. Turn on source maps in the bundler; `hidden` maps are best. A failed upload warns and never fails the build unless you pass `strict: true`. Watch, dev-server and `NODE_ENV=development` builds are stamped but never uploaded.
 
 ```js
 // vite.config.js
@@ -83,15 +83,56 @@ import { tasalioEsbuild } from '@tasalio/cli/esbuild';
 await esbuild.build({ sourcemap: true, metafile: true, plugins: [tasalioEsbuild()] });
 ```
 
-Next.js, with Turbopack or webpack, through the post-compile hook:
+### Next.js
 
 ```js
 // next.config.js
-const { tasalioNext } = require('@tasalio/cli/next');
-module.exports = { productionBrowserSourceMaps: true, compiler: { runAfterProductionCompile: tasalioNext() } };
+const { withTasalio } = require('@tasalio/cli/next');
+module.exports = withTasalio({ /* your config */ });
 ```
 
-Options for every plugin: `release`, `dist`, `urlPrefix`, `key`, `host`, `strict`, `disable`, `injectDebugIds`, `uploadSourcemaps`, `deleteSourcemapsAfterUpload`, `silent`, `errorHandler`.
+It turns on `productionBrowserSourceMaps` (and deletes those maps after upload, unless you had turned them on yourself), sets `turbopack.debugIds` on Next 16 so Turbopack stamps its own ids, adds the webpack plugin to `next build --webpack`, and uploads from `compiler.runAfterProductionCompile` after your own hook. It never edits a chunk that already has an id, and with `experimental.sri` it edits no chunk at all. Server maps are uploaded and kept. Next 16's Turbopack ids are registered in `globalThis._debugIds`.
+
+### React Native and Expo
+
+```js
+// metro.config.js
+const { getDefaultConfig } = require('expo/metro-config'); // or @react-native/metro-config
+const { withTasalioMetro } = require('@tasalio/cli/metro');
+module.exports = withTasalioMetro(getDefaultConfig(__dirname));
+```
+
+Expo (`expo prebuild` and EAS Build): add `"plugins": ["@tasalio/cli"]` to `app.json`. Release builds then upload the bundle's map on iOS and Android, as release `<version>+<build>` (`TASALIO_RELEASE` overrides it). Put `TASALIO_CLI_KEY` in EAS secrets, or in `ios/.xcode.env.local` and the Gradle environment for local builds.
+
+React Native without Expo:
+- iOS, in the "Bundle React Native code and images" build phase: `/bin/sh -c "$WITH_ENVIRONMENT \"/bin/sh ../node_modules/@tasalio/cli/react-native/tasalio-xcode.sh $REACT_NATIVE_XCODE\""`
+- Android, at the end of `android/app/build.gradle`: `apply from: "../../node_modules/@tasalio/cli/react-native/tasalio.gradle"`
+
+Hermes bytecode keeps the id in its strings, so the composed Hermes map is filed under the same id with no extra step. For `expo export` or a custom pipeline: `npx @tasalio/cli sourcemaps upload --bundle <bundle> --bundle-sourcemap <map> --release <version>+<build>`.
+
+### Plugin options
+
+| Option | Default | |
+|---|---|---|
+| `key` | `TASALIO_CLI_KEY` | A key with the `cli` scope. |
+| `host` | `TASALIO_HOST`, else `https://in.tasalio.com` | |
+| `release` | `TASALIO_RELEASE`, the CI commit, then `git rev-parse HEAD` | Must match what the SDK reports. |
+| `dist` | none | |
+| `urlPrefix` | `~/` (Vite: `base`; Next: `~/_next/static`) | |
+| `strict` | `TASALIO_STRICT` | Fail the build when the upload fails or a map cannot be deleted. |
+| `errorHandler` | none | Gets the upload error instead of the warning. |
+| `injectDebugIds` | `true` | |
+| `uploadSourcemaps` | `true` | |
+| `deleteSourcemapsAfterUpload` | `true` while uploading | Only maps that were stored are deleted. |
+| `ignore` | none | Globs, relative to the output, not to upload. |
+| `rewriteSources` | `true` | Drops `webpack://`, `_N_E/` and `[project]/` from `sources`. |
+| `headers` | none | Extra request headers. |
+| `debug` | `TASALIO_DEBUG` | Logs each retry, skip and the limits the server sent. |
+| `silent` | `false` | No narration. Warnings are always printed. |
+| `disable` | `TASALIO_DISABLE` | |
+| `timeoutMs`, `maxRetries`, `concurrency`, `deadlineMs` | 30 s, 3, the server's, 300 s plus 1 s per 128 KiB | Also `TASALIO_HTTP_TIMEOUT`, `TASALIO_HTTP_MAX_RETRIES`, `TASALIO_UPLOAD_CONCURRENCY`, `TASALIO_UPLOAD_DEADLINE` (seconds). |
+
+Uploads retry 408, 429, 500, 502, 503, 504 and dropped connections with backoff. A batch answered 413 is halved down to one map; a map that still does not fit, one that is not JSON, or one over 100 MB is skipped by name and the rest still go up.
 
 Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
 
@@ -104,7 +145,7 @@ Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
 | `keys create [cli\|otlp\|write] --to gh\|vercel\|netlify\|fly\|env-file` | Make a key and put it straight into that secret store. The key is never printed. |
 | `init`, `agent install [id …]` | Find Claude Code, Codex, Cursor, VS Code, Copilot CLI, Windsurf and Antigravity, and add Tasalio to each. `--dry-run` shows the steps. |
 | `tools`, `call <tool> k=v`, `status`, `changes`, `sql "<q>"`, `agents-md --write` | Tasalio for agents that cannot use MCP. |
-| `sourcemaps upload <dir> [--delete-after]` | Stamp, then upload. With `--delete-after` the maps are removed only after they are stored. |
+| `sourcemaps upload <dir> [--delete-after] [--soft]` | Stamp, then upload. With `--delete-after` the maps are removed only after they are stored. `--bundle <file> --bundle-sourcemap <map>` uploads one React Native bundle's map instead. |
 | `sourcemaps inject <dir>`, `check <dir>`, `resolve <map>`, `explain <issue>` | Stamp only; see what the server holds; resolve a position; see why an issue's frames did not resolve. |
 | `release` | Print the release the SDK and uploads will use. No network. |
 | `deploys new --env production` | Record a deploy of the release. |
@@ -119,11 +160,25 @@ Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
 
 `0` fine, `1` failed, `2` usage, `3` a person must act, `4` not signed in or key refused, `5` not allowed (scope or role), `6` rate limited, `7` network.
 
-In CI (`CI` is set) a failed `sourcemaps upload` prints a WARNING and exits 0, so a Tasalio outage never blocks a deploy. Outside CI, under `--json`, or with `--strict`, it exits with the code of the cause.
+A failed command exits with the code of its cause, in CI too. `sourcemaps upload --soft` turns a failed upload into a WARNING and exit 0, so a Tasalio outage cannot block a deploy. `--strict` also exits 1 for warnings from an upload that worked.
 
 ## Environment
 
-`TASALIO_CLI_KEY`, `TASALIO_RELEASE`, `TASALIO_HOST`, `TASALIO_STRICT`, `TASALIO_TOKEN` (a bearer for agent commands, instead of `login`), `TASALIO_MCP_URL`, `TASALIO_CREDENTIALS` (default `~/.config/tasalio/credentials.json`, mode 0600). Behind a TLS-inspecting proxy, set `NODE_EXTRA_CA_CERTS`.
+`TASALIO_CLI_KEY`, `TASALIO_RELEASE`, `TASALIO_HOST`, `TASALIO_STRICT`, `TASALIO_DEBUG`, `TASALIO_DISABLE`, `TASALIO_TOKEN` (a bearer for agent commands, instead of `login`), `TASALIO_MCP_URL`, `TASALIO_CREDENTIALS` (default `~/.config/tasalio/credentials.json`, mode 0600).
+
+Proxies and certificates: `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are honoured (HTTPS goes through a CONNECT tunnel). For a TLS-inspecting proxy or a private CA, set `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`, or `NODE_USE_SYSTEM_CA=1` to use the system store. In a Docker build where git refuses the checkout ("dubious ownership"), run `git config --global --add safe.directory "$PWD"` or set `TASALIO_RELEASE`.
+
+## Overhead
+
+Measured with `node bench/bench.mjs` on an Apple M-series laptop, Node 24:
+- A 1,000-chunk Rollup build: 592 ms without the plugin, 727 ms with it.
+- `sourcemaps upload` of 100 maps, 500 MB in all, to a local server: 3.7 s, peak RSS 424 MB. Maps are read one batch at a time; the rest is garbage the collector has not yet reclaimed.
+
+## Support and stability
+
+- Node versions in upstream support from 22 on; CI runs 22, 24 and 26 on Linux and Windows.
+- Bundlers: Vite 5 and later, Rollup 3 and later, webpack 5, rspack 1, esbuild 0.19 and later, Next.js 15 and 16, Metro 0.80 and later. CI builds real projects with the current major of each, plus Vite 7 and 8.
+- Semver. The public surface is the `tasalio` command and its flags, exit codes and `--json` output, the plugin options above, and the exports of each entry point. Before 1.0 a minor may change it, listed in the changelog. From 1.0 a removal comes only in a major, after one minor of deprecation warnings.
 
 ## CI
 
