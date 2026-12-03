@@ -223,7 +223,7 @@ export async function explain(ctx: Context, issue: string): Promise<number> {
   const supported = tools.some((tool) => tool.name === EXPLAIN_TOOL);
   if (!supported) ctx.out.warn(`This server has no ${EXPLAIN_TOOL} tool yet; showing the issue's frames instead.`);
 
-  return callTool(ctx, supported ? EXPLAIN_TOOL : 'get_issue', withProject(ctx, { issue }));
+  return callTool(ctx, supported ? EXPLAIN_TOOL : 'get_issue', { issueId: issue });
 }
 
 async function login(ctx: Context): Promise<number> {
