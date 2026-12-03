@@ -40,6 +40,8 @@ interface ChunkShape {
   map?: { mappings?: unknown } | null;
 }
 
+const IMPORTS_ONLY = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n|import\s*["'][^"'\n]+["']\s*;?)*$/;
+
 export function isRolldown(context: unknown): boolean {
   return (context as { meta?: { rolldownVersion?: unknown } } | undefined)?.meta?.rolldownVersion !== undefined;
 }
@@ -90,7 +92,8 @@ export function stampChunk(
   context?: unknown,
 ): { code: string; map: null } | null {
   const chunk = (rawChunk ?? {}) as ChunkShape;
-  if (isRolldown(context)) return null;
+  // A Vite multi-page facade holds nothing but imports; a snippet there keeps an extra module alive per page.
+  if (isRolldown(context) || IMPORTS_ONLY.test(code)) return null;
   const stamped = stamp(code);
 
   tracked.set(keyOf(chunk), { debugId: stamped.debugId, line: stamped.line });

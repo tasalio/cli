@@ -318,3 +318,13 @@ describe('builds stamped by the Sentry tooling', () => {
     expect(hasSnippet(sentry)).toBe(true);
   });
 });
+
+describe('a Vite multi-page facade chunk', () => {
+  it('is not stamped when it holds only imports', async () => {
+    const { stampChunk } = await import('../src/bundler/rollup.js');
+    const tracked = new Map();
+
+    expect(stampChunk('import"./modulepreload-polyfill.js";import "./shared.js";\n', { fileName: 'page.js' }, tracked)).toBeNull();
+    expect(stampChunk('import"./shared.js";run();\n', { fileName: 'app.js' }, tracked)).not.toBeNull();
+  });
+});
