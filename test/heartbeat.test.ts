@@ -48,6 +48,19 @@ describe('cron run', () => {
     expect(pings[1]!.body.endsWith('END')).toBe(true);
   });
 
+  it.skipIf(process.platform === 'win32')('passes SIGTERM to the job, reports the run failed, and exits 128+15', async () => {
+    const running = cronRun('tok', ['node', '-e', 'console.log("working"); setInterval(() => {}, 1000)'], { host });
+    while (pings.length === 0) await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 300));
+    process.emit('SIGTERM', 'SIGTERM');
+    const result = await running;
+
+    expect(result.exitCode).toBe(143);
+    expect(pings[1]!.path).toBe('/v1/check-ins/tok/fail');
+    expect(pings[1]!.body).toContain('killed by SIGTERM');
+    expect(process.listenerCount('SIGTERM')).toBe(0);
+  });
+
   it('reports a command that cannot start as a failed run, exit 127', async () => {
     const result = await cronRun('tok', ['definitely-not-a-command-xyz'], { host });
 
