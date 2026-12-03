@@ -46,7 +46,7 @@ export function debugIdComment(debugId: string): string {
 
 const DEBUG_ID_COMMENT = /^\/\/# debugId=(.+)$/gm;
 const SOURCE_MAPPING_COMMENT = /^\/\/[#@] sourceMappingURL=[^\s'"`]*[ \t]*$/gm;
-const MARKER = new RegExp(`${MARKER_GLOBAL}\\s*=\\s*["']${MARKER_PREFIX}([0-9a-fA-F-]{36})["']`);
+const MARKER = /_(?:tasalio|sentry)DebugIdIdentifier\s*=\s*["'](?:tasalio|sentry)-dbid-([0-9a-fA-F-]{36})["']/;
 
 export function existingDebugId(code: string): string | null {
   return commentDebugId(code) ?? MARKER.exec(code)?.[1] ?? null;
@@ -61,7 +61,7 @@ export function commentDebugId(code: string): string | null {
   return value === undefined || value === '' ? null : value;
 }
 
-const LEGACY_REGISTRATION = new RegExp(`\\.${REGISTRY_GLOBAL}\\[[^\\]]+\\]\\s*=\\s*["'][0-9a-fA-F-]{36}["']`);
+const LEGACY_REGISTRATION = /\._(?:tasalio|sentry)DebugIds\[[^\]]+\]\s*=\s*["'][0-9a-fA-F-]{36}["']/;
 
 export function hasSnippet(code: string): boolean {
   return MARKER.test(code) || LEGACY_REGISTRATION.test(code);

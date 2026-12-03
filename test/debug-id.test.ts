@@ -6,6 +6,7 @@ import {
   commentDebugId,
   deriveDebugId,
   existingDebugId,
+  hasSnippet,
   inject,
   injectIntoMap,
   insertionOffset,
@@ -297,5 +298,15 @@ describe('a bundle with more than one sourceMappingURL', () => {
 
     expect(lines.at(-1)).toBe('//# sourceMappingURL=bundle.js.map');
     expect(lines.at(-2)).toBe(`//# debugId=${ID}`);
+  });
+});
+
+describe('builds stamped by the Sentry tooling', () => {
+  it('reads their debug id instead of stamping a second one', () => {
+    const id = 'c0ffee00-1234-4abc-8def-0123456789ab';
+    const sentry = `!function(){var e=globalThis,n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${id}",e._sentryDebugIdIdentifier="sentry-dbid-${id}")}();\nx();`;
+
+    expect(existingDebugId(sentry)).toBe(id);
+    expect(hasSnippet(sentry)).toBe(true);
   });
 });
