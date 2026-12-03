@@ -2,42 +2,130 @@
   "name": "@tasalio/cli",
   "version": "0.4.0",
   "description": "Tasalio CLI and bundler plugins: source maps, releases, deploys, heartbeats, and Tasalio for coding agents without MCP.",
-  "keywords": ["tasalio", "sourcemaps", "error-tracking", "cli", "mcp", "agents", "vite", "webpack", "rollup", "esbuild", "rspack"],
+  "keywords": [
+    "tasalio",
+    "sourcemaps",
+    "error-tracking",
+    "cli",
+    "mcp",
+    "agents",
+    "vite",
+    "webpack",
+    "rollup",
+    "esbuild",
+    "rspack",
+    "nextjs",
+    "turbopack",
+    "react-native",
+    "metro",
+    "hermes",
+    "expo"
+  ],
   "homepage": "https://tasalio.com/docs/install/cli",
-  "repository": { "type": "git", "url": "git+https://github.com/tasalio/cli.git" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tasalio/cli.git"
+  },
   "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
-      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-      "require": { "types": "./dist/cjs/index.d.ts", "default": "./dist/cjs/index.js" }
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     },
-    "./vite": { "import": { "types": "./dist/vite.d.ts", "default": "./dist/vite.js" } },
+    "./vite": {
+      "import": {
+        "types": "./dist/vite.d.ts",
+        "default": "./dist/vite.js"
+      }
+    },
     "./rollup": {
-      "import": { "types": "./dist/bundler/rollup.d.ts", "default": "./dist/bundler/rollup.js" },
-      "require": { "types": "./dist/cjs/bundler/rollup.d.ts", "default": "./dist/cjs/bundler/rollup.js" }
+      "import": {
+        "types": "./dist/bundler/rollup.d.ts",
+        "default": "./dist/bundler/rollup.js"
+      },
+      "require": {
+        "types": "./dist/cjs/bundler/rollup.d.ts",
+        "default": "./dist/cjs/bundler/rollup.js"
+      }
     },
     "./webpack": {
-      "import": { "types": "./dist/bundler/webpack.d.ts", "default": "./dist/bundler/webpack.js" },
-      "require": { "types": "./dist/cjs/bundler/webpack.d.ts", "default": "./dist/cjs/bundler/webpack.js" }
+      "import": {
+        "types": "./dist/bundler/webpack.d.ts",
+        "default": "./dist/bundler/webpack.js"
+      },
+      "require": {
+        "types": "./dist/cjs/bundler/webpack.d.ts",
+        "default": "./dist/cjs/bundler/webpack.js"
+      }
     },
     "./rspack": {
-      "import": { "types": "./dist/bundler/rspack.d.ts", "default": "./dist/bundler/rspack.js" },
-      "require": { "types": "./dist/cjs/bundler/rspack.d.ts", "default": "./dist/cjs/bundler/rspack.js" }
+      "import": {
+        "types": "./dist/bundler/rspack.d.ts",
+        "default": "./dist/bundler/rspack.js"
+      },
+      "require": {
+        "types": "./dist/cjs/bundler/rspack.d.ts",
+        "default": "./dist/cjs/bundler/rspack.js"
+      }
     },
     "./esbuild": {
-      "import": { "types": "./dist/bundler/esbuild.d.ts", "default": "./dist/bundler/esbuild.js" },
-      "require": { "types": "./dist/cjs/bundler/esbuild.d.ts", "default": "./dist/cjs/bundler/esbuild.js" }
+      "import": {
+        "types": "./dist/bundler/esbuild.d.ts",
+        "default": "./dist/bundler/esbuild.js"
+      },
+      "require": {
+        "types": "./dist/cjs/bundler/esbuild.d.ts",
+        "default": "./dist/cjs/bundler/esbuild.js"
+      }
     },
     "./next": {
-      "import": { "types": "./dist/bundler/next.d.ts", "default": "./dist/bundler/next.js" },
-      "require": { "types": "./dist/cjs/bundler/next.d.ts", "default": "./dist/cjs/bundler/next.js" }
-    }
+      "import": {
+        "types": "./dist/bundler/next.d.ts",
+        "default": "./dist/bundler/next.js"
+      },
+      "require": {
+        "types": "./dist/cjs/bundler/next.d.ts",
+        "default": "./dist/cjs/bundler/next.js"
+      }
+    },
+    "./metro": {
+      "import": {
+        "types": "./dist/bundler/metro.d.ts",
+        "default": "./dist/bundler/metro.js"
+      },
+      "require": {
+        "types": "./dist/cjs/bundler/metro.d.ts",
+        "default": "./dist/cjs/bundler/metro.js"
+      }
+    },
+    "./expo": {
+      "require": {
+        "types": "./dist/cjs/expo.d.ts",
+        "default": "./dist/cjs/expo.js"
+      }
+    },
+    "./app.plugin.js": "./app.plugin.cjs",
+    "./package.json": "./package.json"
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "bin": { "tasalio": "dist/bin.js" },
-  "files": ["dist", "README.md", "LICENSE"],
+  "bin": {
+    "tasalio": "dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "react-native",
+    "app.plugin.cjs",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node scripts/postbuild.mjs",
     "prepack": "pnpm build",
@@ -65,13 +153,28 @@
     "webpack": ">=5"
   },
   "peerDependenciesMeta": {
-    "@rspack/core": { "optional": true },
-    "esbuild": { "optional": true },
-    "rollup": { "optional": true },
-    "vite": { "optional": true },
-    "webpack": { "optional": true }
+    "@rspack/core": {
+      "optional": true
+    },
+    "esbuild": {
+      "optional": true
+    },
+    "rollup": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    },
+    "webpack": {
+      "optional": true
+    }
   },
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "packageManager": "pnpm@12.3.4",
-  "publishConfig": { "access": "public", "provenance": true }
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }

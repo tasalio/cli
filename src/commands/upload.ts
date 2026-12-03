@@ -46,6 +46,8 @@ export interface UploadSummary {
 export interface UploadCommandOptions extends UploadOptions, DiscoverOptions {
   readonly dryRun: boolean;
   readonly inject?: boolean;
+  /** These pairs instead of a walk of the directory: a React Native bundle and its map. */
+  readonly files?: Artifact[];
 }
 
 export async function upload(
@@ -88,7 +90,7 @@ async function run(
 ): Promise<UploadSummary> {
   let injected = 0;
 
-  if (options.inject !== false) {
+  if (options.inject !== false && options.files === undefined) {
     if (options.dryRun) {
       // A dry run touches nothing, but the id it prints is the one injection would derive, so
       // the output is still what the real run will send.
@@ -109,7 +111,7 @@ async function run(
     }
   }
 
-  const { artifacts, warnings } = await discover(root, options);
+  const { artifacts, warnings } = options.files === undefined ? await discover(root, options) : { artifacts: options.files, warnings: [] };
   if (options.inject === false) {
     for (const line of warnings) warn(`WARNING: ${line}`);
   }

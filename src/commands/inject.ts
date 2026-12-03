@@ -59,6 +59,8 @@ export async function inject(
       empty += 1;
       continue;
     }
+    // Bytecode (Hermes) is never edited; its id is read from its strings at upload.
+    if (code.includes('\u0000')) continue;
 
     const fromChunk = existingDebugId(code);
     const fromMap = mapDebugId(rawMap);

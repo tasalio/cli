@@ -50,8 +50,12 @@ const DEBUG_ID_COMMENT = /^\/\/# debugId=(.+)$/gm;
 const SOURCE_MAPPING_COMMENT = /^\/\/[#@] sourceMappingURL=[^\s'"`]*[ \t]*$/gm;
 const MARKER = /_(?:tasalio|sentry)DebugIdIdentifier\s*=\s*["'](?:tasalio|sentry)-dbid-([0-9a-fA-F-]{36})["']/;
 
+// The id's literal alone: what a minifier that rewrote the quotes leaves, and what survives in
+// Hermes bytecode, whose string table keeps it while the comment and the map's `debugId` are gone.
+const LITERAL = /(?:tasalio|sentry)-dbid-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/;
+
 export function existingDebugId(code: string): string | null {
-  return commentDebugId(code) ?? MARKER.exec(code)?.[1] ?? null;
+  return commentDebugId(code) ?? MARKER.exec(code)?.[1] ?? LITERAL.exec(code)?.[1] ?? null;
 }
 
 export function commentDebugId(code: string): string | null {
