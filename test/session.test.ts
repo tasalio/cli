@@ -525,4 +525,86 @@ describe('the Next.js post-compile hook', () => {
       await server.close();
     }
   });
+
+  const nextBuild = async (page: string): Promise<string> => {
+    const { mkdir } = await import('node:fs/promises');
+    const distDir = await mkdtemp(join(tmpdir(), 'tasalio-next-'));
+    await mkdir(join(distDir, 'static', 'chunks'), { recursive: true });
+    await mkdir(join(distDir, 'server'), { recursive: true });
+    await writeFile(join(distDir, 'static', 'chunks', 'page.js'), page);
+    await writeFile(join(distDir, 'static', 'chunks', 'page.js.map'), MAP);
+
+    return distDir;
+  };
+
+  it('uploads Turbopack\'s own ids and never rewrites those chunks', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const id = '3f1c2a8e-9b7d-4c1e-8f2a-6d5b4c3a2e1f';
+    const page = `globalThis._debugIds={};x();\n//# debugId=${id}\n//# sourceMappingURL=page.js.map\n`;
+    const distDir = await nextBuild(page);
+    const server = await ingest();
+
+    try {
+      await tasalioNext({ host: server.host, key: 'tsl_sk_cli', release: 'r1', silent: true })({ distDir });
+    } finally {
+      await server.close();
+    }
+
+    expect(server.requests).toBe(1);
+    expect(await readFile(join(distDir, 'static', 'chunks', 'page.js'), 'utf8')).toBe(page.replace('\n//# sourceMappingURL=page.js.map', ''));
+  });
+
+  it('touches no chunk under experimental.sri, and still uploads and removes the maps', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const page = 'x();\n//# sourceMappingURL=page.js.map\n';
+    const distDir = await nextBuild(page);
+    await writeFile(join(distDir, 'server', 'subresource-integrity-manifest.json'), '{}');
+    const server = await ingest();
+
+    try {
+      await tasalioNext({ host: server.host, key: 'tsl_sk_cli', release: 'r1', silent: true })({ distDir });
+    } finally {
+      await server.close();
+    }
+
+    expect(server.requests).toBe(1);
+    expect(await readFile(join(distDir, 'static', 'chunks', 'page.js'), 'utf8')).toBe(page);
+    expect(await readdir(join(distDir, 'static', 'chunks'))).toEqual(['page.js']);
+  });
+
+  it('never fails the build from the hook unless strict', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    capture();
+
+    await expect(tasalioNext({ key: 'k', silent: true })({ distDir: join(tmpdir(), 'tasalio-missing-next') })).resolves.toBeUndefined();
+  });
+});
+
+describe('withTasalio', () => {
+  it('turns browser maps on, adds the webpack stamper, and runs the user\'s hook before its own', async () => {
+    const { withTasalio } = await import('../src/bundler/next.js');
+    const order: string[] = [];
+    const config = withTasalio(
+      { basePath: '/app', compiler: { runAfterProductionCompile: () => void order.push('user') }, webpack: (c: { plugins?: unknown[] }) => ({ ...c, user: true }) },
+      { disable: false, uploadSourcemaps: false, deleteSourcemapsAfterUpload: false, silent: true },
+    ) as Record<string, any>;
+
+    expect(config['productionBrowserSourceMaps']).toBe(true);
+    expect(config['basePath']).toBe('/app');
+    const built = config['webpack']({ plugins: [] }, { dev: false });
+    expect(built.user).toBe(true);
+    expect(built.plugins.map((p: object) => p.constructor.name)).toEqual(['TasalioWebpackPlugin']);
+    expect(config['webpack']({ plugins: [] }, { dev: true }).plugins).toEqual([]);
+
+    await config['compiler'].runAfterProductionCompile({ distDir: join(tmpdir(), 'tasalio-missing-next') });
+    expect(order).toEqual(['user']);
+  });
+
+  it('keeps maps the app turned on itself, and wraps a config function', async () => {
+    const { withTasalio } = await import('../src/bundler/next.js');
+    const config = (await (withTasalio(async () => ({ productionBrowserSourceMaps: false })) as () => Promise<Record<string, unknown>>)());
+
+    expect(config['productionBrowserSourceMaps']).toBe(false);
+    expect(withTasalio({ a: 1 }, { disable: true })).toEqual({ a: 1 });
+  });
 });
