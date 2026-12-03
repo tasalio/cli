@@ -108,8 +108,8 @@ describe('the vite plugin, on vite 8 (rolldown)', () => {
    * was fixed: the first segment of a Vite 8 chunk pointed at generated column 1, which is the
    * middle of the injected IIFE. There is no hook between the two steps in which to correct it.
    *
-   * So the assertion is that the map is UNTOUCHED: byte for byte what a build without the plugin
-   * produced.
+   * So the assertion is that every segment of a build without the plugin is still there unchanged.
+   * Rolldown 1.3 adds one segment for the appended snippet itself, at the very end.
    */
   it('leaves the map exactly as the bundler made it, because it appends here', async () => {
     const root = await project();
@@ -117,7 +117,8 @@ describe('the vite plugin, on vite 8 (rolldown)', () => {
     const plain = await run(root, 'dist-without', false);
 
     expect(stamped.maps.length).toBeGreaterThanOrEqual(2);
-    expect(stamped.maps.map((map) => map.mappings).sort()).toEqual(plain.maps.map((map) => map.mappings).sort());
+    const before = plain.maps.map((map) => map.mappings).sort();
+    stamped.maps.map((map) => map.mappings).sort().forEach((mappings, i) => expect(mappings.startsWith(before[i]!)).toBe(true));
 
     for (const map of stamped.maps) expect(map.debugId).toMatch(/^[0-9a-f]{8}-/);
   });
