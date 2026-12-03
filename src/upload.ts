@@ -323,7 +323,7 @@ export async function send(
       // A non-JSON body means something in front of the app answered — a proxy, a WAF, a 502 page.
     }
 
-    if (reply.status === 201) {
+    if (reply.status >= 200 && reply.status < 300) {
       return {
         stored: Number(payload['stored'] ?? batch.length),
         artifacts: Array.isArray(payload['artifacts']) ? payload['artifacts'] : [],
