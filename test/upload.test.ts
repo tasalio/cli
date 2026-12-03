@@ -769,3 +769,18 @@ describe('a React Native bundle', () => {
     expect(await readFile(join(dir, 'main.hbc'), 'utf8')).toBe(hbc);
   });
 });
+
+describe('stamping after the build', () => {
+  it('warns about hashes it makes stale: ngsw.json and integrity= in HTML', async () => {
+    const dir = await fixture({
+      'app.js': 'x()\n//# sourceMappingURL=app.js.map',
+      'app.js.map': '{"version":3,"sources":["a.ts"],"mappings":"AAAA"}',
+      'ngsw.json': '{}',
+      'index.html': '<script src="app.js" integrity="sha384-x"></script>',
+    });
+    const result = await inject(dir, silent);
+
+    expect(result.warnings.join('\n')).toMatch(/ngsw\.json holds Angular's service worker hashes/);
+    expect(result.warnings.join('\n')).toMatch(/index\.html holds subresource integrity hashes/);
+  });
+});
