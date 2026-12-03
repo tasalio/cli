@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { detectRelease, disabled, environmentWarnings, session } from '../src/bundler/core.js';
+import { detectRelease, disabled, environmentWarnings, releaseSource, session } from '../src/bundler/core.js';
 import { tasalio } from '../src/vite.js';
 import { tasalioRollup } from '../src/bundler/rollup.js';
 
@@ -493,6 +493,23 @@ describe('the release', () => {
         GITHUB_SHA: 'a'.repeat(40),
       }),
     ).toBe('b'.repeat(40));
+  });
+
+  it('reads SPEC 23\'s list in its order, skipping empty values and unexpanded names', () => {
+    expect(releaseSource({ GITHUB_SHA: 'gh', HEROKU_BUILD_COMMIT: 'heroku' })).toEqual({ release: 'heroku', source: 'HEROKU_BUILD_COMMIT' });
+    expect(releaseSource({ CI_COMMIT_SHA: 'main', CI_MERGE_REQUEST_SOURCE_BRANCH_SHA: 'mr' }).release).toBe('mr');
+    expect(releaseSource({ GIT_COMMIT: 'generic', BUILDKITE_COMMIT: 'bk' }).release).toBe('bk');
+    expect(releaseSource({ SOURCE_VERSION: ' ', GIT_COMMIT: 'GIT_COMMIT', BUILD_VCS_NUMBER: 'tc' })).toEqual({ release: 'tc', source: 'BUILD_VCS_NUMBER' });
+    expect(releaseSource({ FLY_IMAGE_REF: 'registry.fly.io/app:x', TRAVIS_PULL_REQUEST_SHA: 'travis' }).release).toBe('travis');
+  });
+
+  it('puts the hosting platform before the GitHub pull request head', async () => {
+    const event = join(await mkdtemp(join(tmpdir(), 'tasalio-event-')), 'event.json');
+    await writeFile(event, JSON.stringify({ pull_request: { head: { sha: 'head' } } }));
+    const pr = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: event, GITHUB_SHA: 'merge' };
+
+    expect(releaseSource(pr).release).toBe('head');
+    expect(releaseSource({ ...pr, VERCEL_GIT_COMMIT_SHA: 'vercel' }).release).toBe('vercel');
   });
 
   it('falls back to the CI variable, then to git, and never to a shortened sha', () => {
