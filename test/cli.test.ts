@@ -142,13 +142,13 @@ describe('what a failed upload costs', () => {
   };
 
   const upload = (dir: string, host: string, ...more: string[]): string[] => [
-    'sourcemaps', 'upload', dir, '--key', 'tsl_sk_cli', '--release', 'r1', '--host', host, '--quiet', ...more,
+    'sourcemaps', 'upload', dir, '--key', 'tsl_sk_cli', '--release', 'r1', '--host', host, '--quiet', '--retries', '1', ...more,
   ];
   const CI = { CI: 'true' };
 
-  it('exits 0 in CI when the server refuses, and says on stderr that nothing went up', async () => {
+  it('exits 0 under --soft when the server refuses, and says on stderr that nothing went up', async () => {
     const dir = await build();
-    const { code, out, err } = await against(500, { error: 'boom' }, (host) => upload(dir, host), CI);
+    const { code, out, err } = await against(500, { error: 'boom' }, (host) => upload(dir, host, '--soft'), CI);
 
     expect(code).toBe(0);
     expect(err.join('\n')).toContain('WARNING: source maps were not uploaded.');
@@ -156,12 +156,11 @@ describe('what a failed upload costs', () => {
     expect(out).toEqual([]);
   });
 
-  it('fails outside CI, under --strict, and under --json, with the exit code of the cause', async () => {
+  it('fails in CI and out of it, with the exit code of the cause', async () => {
     const dir = await build();
 
     expect((await against(500, {}, (host) => upload(dir, host))).code).toBe(1);
-    expect((await against(500, {}, (host) => upload(dir, host, '--strict'), CI)).code).toBe(1);
-    expect((await against(500, {}, (host) => upload(dir, host), { ...CI, TASALIO_STRICT: '1' })).code).toBe(1);
+    expect((await against(500, {}, (host) => upload(dir, host), CI)).code).toBe(1);
     expect((await against(401, { error: 'invalid_api_key' }, (host) => upload(dir, host))).code).toBe(4);
     expect((await against(403, { error: 'cli_scope_required' }, (host) => upload(dir, host))).code).toBe(5);
 
@@ -170,12 +169,12 @@ describe('what a failed upload costs', () => {
     expect(JSON.parse(json.out.at(-1)!)).toMatchObject({ type: 'error', error: 'permission' });
   });
 
-  it('exits 4 without a key outside CI, and 0 in CI', async () => {
+  it('exits 4 without a key, and 0 under --soft', async () => {
     const dir = await build();
-    const env = { TASALIO_CREDENTIALS: CREDENTIALS };
+    const env = { TASALIO_CREDENTIALS: CREDENTIALS, ...CI };
 
     expect(await run(['sourcemaps', 'upload', dir, '--release', 'r1'], () => {}, () => {}, env)).toBe(4);
-    expect(await run(['sourcemaps', 'upload', dir, '--release', 'r1'], () => {}, () => {}, { ...env, ...CI })).toBe(0);
+    expect(await run(['sourcemaps', 'upload', dir, '--release', 'r1', '--soft'], () => {}, () => {}, env)).toBe(0);
   });
 
   it('refuses a release that came out of the shell empty', async () => {
@@ -186,15 +185,15 @@ describe('what a failed upload costs', () => {
     expect(err.join('\n')).toContain('--release is empty');
   });
 
-  it('soft-fails in CI for a map that is not JSON, a missing directory, and a build without maps', async () => {
+  it('soft-fails under --soft for a map that is not JSON, a missing directory, and a build without maps', async () => {
     const bad = await build('not a source map');
-    expect((await against(201, { stored: 1 }, (host) => upload(bad, host), CI)).code).toBe(0);
-    expect((await against(201, { stored: 1 }, (host) => upload(bad, host))).code).toBe(1);
-    expect((await against(201, {}, (host) => upload('./definitely-missing', host), CI)).code).toBe(0);
+    expect((await against(201, { stored: 1 }, (host) => upload(bad, host, '--soft'))).code).toBe(0);
+    expect((await against(201, { stored: 1 }, (host) => upload(bad, host), CI)).code).toBe(1);
+    expect((await against(201, {}, (host) => upload('./definitely-missing', host, '--soft'))).code).toBe(0);
 
     const bare = await mkdtemp(join(tmpdir(), 'tasalio-exit-'));
     await writeFile(join(bare, 'app.js'), 'x();\n', 'utf8');
-    const soft = await against(201, {}, (host) => upload(bare, host), CI);
+    const soft = await against(201, {}, (host) => upload(bare, host, '--soft'));
     expect(soft.code).toBe(0);
     expect(soft.err.join('\n')).toContain('No source maps found');
   });
@@ -209,7 +208,7 @@ describe('what a failed upload costs', () => {
 
   it('deletes the maps after a successful upload only', async () => {
     const failed = await build();
-    await against(500, {}, (host) => upload(failed, host, '--delete-after'), CI);
+    await against(500, {}, (host) => upload(failed, host, '--delete-after'));
     expect(await readFile(join(failed, 'app.js.map'), 'utf8')).toContain('mappings');
 
     const worked = await build();

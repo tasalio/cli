@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect, type Socket } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 
 import { VERSION } from './version.js';
 
@@ -131,7 +132,9 @@ async function throughProxy(
             port: target.port === '' ? 443 : Number(target.port),
             path: `${target.pathname}${target.search}`,
             headers,
-            createConnection: () => socket!,
+            // TLS inside the tunnel. A `createConnection` bypasses the agent, and the agent is
+            // what speaks TLS, so without this the request goes down the tunnel as plain HTTP.
+            createConnection: () => tlsConnect({ socket: socket!, servername: target.hostname }),
           }
         : {
             method: options.method,
@@ -228,7 +231,7 @@ async function tunnel(proxy: URL, target: URL, timeoutMs: number, signal: AbortS
   });
 }
 
-export const RETRIABLE_STATUS = new Set([429, 502, 503, 504, 507, 524]);
+export const RETRIABLE_STATUS = new Set([408, 429, 500, 502, 503, 504, 507, 524]);
 
 const RETRIABLE_CODES = new Set([
   'ECONNRESET',
@@ -239,10 +242,16 @@ const RETRIABLE_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ]);
 
-export function retriable(error: unknown, isDefaultHost: boolean): boolean {
-  const code =
-    (error as { cause?: { code?: string } })?.cause?.code ?? (error as { code?: string })?.code ?? '';
+function codeOf(error: unknown): string {
+  return (error as { cause?: { code?: string } })?.cause?.code ?? (error as { code?: string })?.code ?? '';
+}
 
+const CERTIFICATE = /CERT|SELF_SIGNED|UNABLE_TO_(?:GET|VERIFY)|ERR_TLS_CERT/;
+
+export function retriable(error: unknown, isDefaultHost: boolean): boolean {
+  const code = codeOf(error);
+
+  if (CERTIFICATE.test(code)) return false;
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return isDefaultHost;
   if (RETRIABLE_CODES.has(code)) return true;
 
@@ -250,6 +259,14 @@ export function retriable(error: unknown, isDefaultHost: boolean): boolean {
 }
 
 export function reason(error: unknown): string {
+  const text = describe(error);
+
+  return CERTIFICATE.test(codeOf(error))
+    ? `${text}. The certificate is not trusted: add your CA with NODE_EXTRA_CA_CERTS=/path/to/ca.pem, or use the system store with NODE_USE_SYSTEM_CA=1`
+    : text;
+}
+
+function describe(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
 
   const cause: unknown = error.cause;
