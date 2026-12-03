@@ -459,3 +459,29 @@ describe('the release', () => {
     expect(detectRelease({})).toMatch(/^[0-9a-f]{40}$/);
   });
 });
+
+describe('the Next.js post-compile hook', () => {
+  it('stamps and uploads the client chunks, and uploads server maps without deleting them', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const distDir = await mkdtemp(join(tmpdir(), 'tasalio-next-'));
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(join(distDir, 'static', 'chunks'), { recursive: true });
+    await mkdir(join(distDir, 'server'), { recursive: true });
+    await writeFile(join(distDir, 'static', 'chunks', 'page.js'), 'x();\n//# sourceMappingURL=page.js.map\n');
+    await writeFile(join(distDir, 'static', 'chunks', 'page.js.map'), MAP);
+    await writeFile(join(distDir, 'server', 'route.js'), 'y();\n//# sourceMappingURL=route.js.map\n');
+    await writeFile(join(distDir, 'server', 'route.js.map'), MAP);
+    const server = await ingest();
+
+    try {
+      await tasalioNext({ host: server.host, key: 'tsl_sk_cli', release: 'r1', silent: true })({ distDir });
+
+      expect(server.requests).toBe(2);
+      expect(await readFile(join(distDir, 'static', 'chunks', 'page.js'), 'utf8')).toContain('_tasalioDebugIdIdentifier');
+      expect(await readdir(join(distDir, 'static', 'chunks'))).toEqual(['page.js']);
+      expect((await readdir(join(distDir, 'server'))).sort()).toEqual(['route.js', 'route.js.map']);
+    } finally {
+      await server.close();
+    }
+  });
+});
