@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 
 import {
   commentDebugId,
@@ -11,6 +11,7 @@ import {
   snippetCount,
 } from '../debug-id.js';
 import { discover, isEmptyMap, type DiscoverOptions } from '../discover.js';
+import { MAX_READ_BYTES } from '../limits.js';
 
 export interface InjectResult {
   readonly injected: number;
@@ -19,6 +20,7 @@ export interface InjectResult {
   readonly repaired: number;
   readonly withoutMaps: number;
   readonly empty: number;
+  readonly invalid: number;
   readonly warnings: string[];
 }
 
@@ -34,6 +36,7 @@ export async function inject(
   let repaired = 0;
   let withoutMaps = 0;
   let empty = 0;
+  let invalid = 0;
 
   for (const artifact of artifacts) {
     if (artifact.map === null) {
@@ -41,8 +44,16 @@ export async function inject(
       continue;
     }
 
-    const code = await readFile(artifact.file, 'utf8');
-    const rawMap = await readFile(artifact.map, 'utf8');
+    const read = await Promise.all([readFile(artifact.file, 'utf8'), readSized(artifact.map)]).catch((error: unknown) => error);
+    const [code, rawMap] = Array.isArray(read) ? read : ['', ''];
+    // Checked before the chunk is touched: writing a snippet into a chunk whose map cannot take
+    // the matching shift leaves the two out of step.
+    const problem = Array.isArray(read) ? (mapDebugId(rawMap) === null && !isJsonObject(rawMap) ? 'not a JSON object' : null) : message(read);
+    if (problem !== null) {
+      invalid += 1;
+      warnings.push(`${artifact.relative}: its source map could not be read (${problem}), so it was left alone.`);
+      continue;
+    }
 
     if (isEmptyMap(rawMap)) {
       empty += 1;
@@ -81,7 +92,28 @@ export async function inject(
     log(`  ${artifact.relative}  ${debugId}`);
   }
 
-  return { injected, skipped, adopted, repaired, withoutMaps, empty, warnings };
+  return { injected, skipped, adopted, repaired, withoutMaps, empty, invalid, warnings };
+}
+
+async function readSized(path: string): Promise<string> {
+  const { size } = await stat(path);
+  if (size > MAX_READ_BYTES) throw new Error(`${(size / 1_048_576).toFixed(1)} MB is more than a map may be`);
+
+  return readFile(path, 'utf8');
+}
+
+function isJsonObject(raw: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export interface AuditEntry {
@@ -115,8 +147,13 @@ export async function audit(root: string, options: DiscoverOptions = {}): Promis
       continue;
     }
 
-    const code = await readFile(artifact.file, 'utf8');
-    const rawMap = await readFile(artifact.map, 'utf8');
+    const read = await Promise.all([readFile(artifact.file, 'utf8'), readSized(artifact.map)]).catch((error: unknown) => {
+      warnings.push(`${artifact.relative}: ${message(error)}`);
+
+      return null;
+    });
+    if (read === null) continue;
+    const [code, rawMap] = read;
 
     let hasSourcesContent = false;
     try {

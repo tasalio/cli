@@ -1,5 +1,5 @@
 import { discover, type Artifact, type DiscoverOptions } from '../discover.js';
-import { MAX_FILE_BYTES } from '../limits.js';
+import { MAX_FILE_BYTES, MAX_READ_BYTES } from '../limits.js';
 import {
   batch,
   deadlineError,
@@ -11,10 +11,12 @@ import {
   pooled,
   preflight,
   send,
+  UploadError,
   type Limits,
   type UploadEntry,
   type UploadOptions,
 } from '../upload.js';
+import { timeoutFor } from '../http.js';
 import { normalise } from '../url.js';
 import { audit, inject } from './inject.js';
 
@@ -32,6 +34,7 @@ export interface UploadSummary {
   readonly oversized: number;
   readonly empty: number;
   readonly duplicates: number;
+  readonly invalid: number;
   readonly bytes: number;
   readonly injected: number;
   readonly uninjected: number;
@@ -51,16 +54,24 @@ export async function upload(
   log: (line: string) => void,
   warn: (line: string) => void = log,
 ): Promise<UploadSummary> {
-  const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
+  const started = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(deadlineError(deadlineMs)), deadlineMs);
+  const arm = (ms: number): NodeJS.Timeout => setTimeout(() => controller.abort(deadlineError(ms)), Math.max(0, started + ms - Date.now()));
+  let timer = arm(options.deadlineMs ?? DEFAULT_DEADLINE_MS);
+  // The default grows with what there is to send, as each request's timeout does: a fixed total is
+  // what a build of a thousand chunks runs into.
+  const sizeTo = (bytes: number): void => {
+    if (options.deadlineMs !== undefined) return;
+    clearTimeout(timer);
+    timer = arm(timeoutFor(bytes, DEFAULT_DEADLINE_MS));
+  };
   const forward = (): void => controller.abort(options.signal?.reason);
 
   if (options.signal?.aborted === true) forward();
   else options.signal?.addEventListener('abort', forward, { once: true });
 
   try {
-    return await run(root, { ...options, signal: controller.signal }, log, warn, controller);
+    return await run(root, { ...options, signal: controller.signal }, log, warn, controller, sizeTo);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', forward);
@@ -73,6 +84,7 @@ async function run(
   log: (line: string) => void,
   warn: (line: string) => void,
   controller: AbortController,
+  sizeTo: (bytes: number) => void,
 ): Promise<UploadSummary> {
   let injected = 0;
 
@@ -109,13 +121,21 @@ async function run(
   let skipped = 0;
   let blank = 0;
   let duplicates = 0;
+  let invalid = 0;
 
   for (const artifact of artifacts) {
     // A map two chunks both point at belongs to neither of them, and `discover` has already
     // refused it for both. This only catches the same map reached twice.
     if (artifact.map !== null && seenMaps.has(artifact.map)) continue;
 
-    const found = await index(artifact, options.urlPrefix, options);
+    // One unreadable map costs that chunk its symbolication, not the whole build's.
+    const found = await index(artifact, options.urlPrefix, options).catch((error: unknown) => {
+      invalid += 1;
+      warn(`WARNING: ${artifact.map} could not be read as a source map (${error instanceof Error ? error.message : String(error)}) — skipped.`);
+
+      return undefined;
+    });
+    if (found === undefined) continue;
     if (found === null) {
       skipped += 1;
       continue;
@@ -150,10 +170,10 @@ async function run(
   // Loud, but not fatal. Losing one chunk's symbolication is a bad afternoon; losing the whole
   // build's because one chunk was large is a bad week, and that is what throwing here used to do.
   for (const entry of oversized) {
-    warn(`WARNING: ${entry.name} is ${mb(entry.bytes)}, over the ${mb(MAX_FILE_BYTES)} per-file limit — skipped.`);
+    warn(`WARNING: ${entry.name} is ${mb(entry.bytes)}, over the ${mb(MAX_READ_BYTES)} a map may be — skipped.`);
   }
 
-  const base = { skipped, injected, oversized: oversized.length, empty: blank, duplicates, warnings };
+  const base = { skipped, injected, oversized: oversized.length, empty: blank, duplicates, invalid, warnings };
 
   if (indexed.length === 0) {
     // The single most common way this package does nothing useful, and it used to say nothing at
@@ -212,19 +232,19 @@ async function run(
       .filter((item): item is { artifact: Artifact & { map: string }; entry: UploadEntry } => item.artifact.map !== null)
       .map((item) => ({ map: item.artifact.map, chunk: item.artifact.file, sha256: item.entry.mapSha256 }));
 
-  const { stored: already, limits } = await preflight(options, indexed.map((item) => item.entry.sha256));
+  const { stored: already, limits, status, code } = await preflight(options, indexed.map((item) => item.entry.sha256));
   // The pre-flight answers "none" to every failure, this one included, and an upload that has
   // been abandoned must not read that as "send everything".
   if (controller.signal.aborted) throw controller.signal.reason;
+  options.debug?.(limits === null ? `no limits from the server (${status === 0 ? code : `HTTP ${status}`}); using ${mb(MAX_FILE_BYTES)} per file` : `server limits ${JSON.stringify(limits)}`);
 
   // The server's own ceiling, which can be smaller than the protocol's: the same deployment
   // advertises a 20 MiB limit and a 2 MiB `upload_max_filesize`, and only one of those is true of
   // the socket. A part over it is dropped in silence, so it is worth saying here instead.
-  const overPart = limits === null ? [] : indexed.filter((item) => item.entry.bytes > limits.maxPartBytes);
+  const perFile = limits?.maxPartBytes ?? MAX_FILE_BYTES;
+  const overPart = indexed.filter((item) => item.entry.bytes > perFile);
   for (const item of overPart) {
-    warn(
-      `WARNING: ${item.entry.name} is ${mb(item.entry.bytes)} and this server accepts ${mb(limits!.maxPartBytes)} per file — skipped.`,
-    );
+    warn(`WARNING: ${item.entry.name} is ${mb(item.entry.bytes)} and this server accepts ${mb(perFile)} per file — skipped.`);
   }
 
   const accepted = overPart.length === 0 ? indexed : indexed.filter((item) => !overPart.includes(item));
@@ -253,39 +273,61 @@ async function run(
 
   const groups = batch(pending, limits);
   const bytes = pending.reduce((total, item) => total + item.entry.bytes, 0);
+  sizeTo(bytes);
   const sent: Array<{ artifact: Artifact; entry: UploadEntry }> = [];
   let done = 0;
   let count = 0;
+  let refused = 0;
+
+  // Bodies are read here, not held from the index pass: one batch's worth of maps is in memory at
+  // a time, whatever the size of the build.
+  const load = (group: typeof pending): Promise<Array<{ entry: UploadEntry; body: string }>> =>
+    Promise.all(group.map(async (item) => ({ entry: item.entry, body: await materialise(item.artifact, options) })));
+
+  // A 413 is halved down to one map (SPEC 15.2); a map that still does not fit is skipped and named.
+  const deliver = async (group: typeof pending): Promise<number> => {
+    try {
+      const result = await send(options, await load(group), limits);
+      sent.push(...group);
+
+      return result.stored;
+    } catch (error) {
+      if (!(error instanceof UploadError && error.status === 413 && error.code !== 'quota_exceeded')) throw error;
+      if (group.length === 1) {
+        refused += 1;
+        warn(`WARNING: ${group[0]!.entry.name} (${mb(group[0]!.entry.bytes)}) is too large for this server, which answered 413 — skipped.`);
+
+        return 0;
+      }
+      options.debug?.(`HTTP 413 for ${group.length} maps; sending them in two halves`);
+      const half = Math.ceil(group.length / 2);
+
+      return (await deliver(group.slice(0, half))) + (await deliver(group.slice(half)));
+    }
+  };
 
   try {
     const results = await pooled(
       groups,
       options.concurrency ?? limits?.concurrency ?? DEFAULT_CONCURRENCY,
       async (group) => {
-        // Bodies are read here, not held from the index pass: one batch's worth of maps is in
-        // memory at a time, whatever the size of the build.
-        const loaded = await Promise.all(
-          group.map(async (item) => ({ entry: item.entry, body: await materialise(item.artifact, options) })),
-        );
-
-        const result = await send(options, loaded, limits);
-        sent.push(...group);
+        const stored = await deliver(group);
         done += 1;
         if (groups.length > 1) log(`Uploaded ${done} of ${groups.length} batches.`);
 
-        return result;
+        return stored;
       },
       // The same controller the deadline aborts, so a refused batch stops the ones in flight too.
       controller,
     );
 
-    count = results.reduce((total, result) => total + result.stored, 0);
+    count = results.reduce((total, stored) => total + stored, 0);
   } catch (error) {
     // Whatever did land is still on the server, and the next run will find it there. The
     // summary says how far it got before saying why it stopped.
     summarise(log, {
       ...base,
-      oversized: oversized.length + overPart.length,
+      oversized: oversized.length + overPart.length + refused,
       stored: count,
       uploaded: sent.length,
       alreadyStored,
@@ -299,13 +341,13 @@ async function run(
 
   const summary: UploadSummary = {
     ...base,
-    oversized: oversized.length + overPart.length,
+    oversized: oversized.length + overPart.length + refused,
     stored: count,
-    uploaded: pending.length,
+    uploaded: sent.length,
     alreadyStored,
     bytes,
     uninjected: uninjected.length,
-    storedMaps: stored(accepted),
+    storedMaps: stored([...accepted.filter((item) => already.has(item.entry.sha256)), ...sent]),
   };
   summarise(log, summary);
 
@@ -319,6 +361,7 @@ function summarise(log: (line: string) => void, summary: UploadSummary): void {
   if (summary.skipped > 0) parts.push(`${summary.skipped} without maps`);
   if (summary.empty > 0) parts.push(`${summary.empty} empty`);
   if (summary.duplicates > 0) parts.push(`${summary.duplicates} duplicate ids`);
+  if (summary.invalid > 0) parts.push(`${summary.invalid} unreadable`);
   if (summary.oversized > 0) parts.push(`${summary.oversized} oversized`);
 
   log('');
@@ -331,6 +374,7 @@ function nothing(partial: {
   oversized: number;
   empty: number;
   duplicates: number;
+  invalid: number;
   warnings: string[];
 }): UploadSummary {
   return {
@@ -360,9 +404,9 @@ export async function check(
   const entries: UploadEntry[] = [];
   let withoutMaps = 0;
   for (const artifact of artifacts) {
-    const found = await index(artifact, options.urlPrefix, options);
+    const found = await index(artifact, options.urlPrefix, options).catch(() => undefined);
     if (found === null) withoutMaps += 1;
-    else if (!found.empty) entries.push(found.entry);
+    else if (found !== undefined && !found.empty && !found.oversized) entries.push(found.entry);
   }
 
   const asked = options.key === '' || entries.length === 0 ? null : await preflight(options, entries.map((entry) => entry.sha256));

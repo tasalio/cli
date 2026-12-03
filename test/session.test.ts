@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -144,6 +144,47 @@ describe('what a plugin does after the build', () => {
     expect(warnings.join('\n')).toContain('changed after it was uploaded');
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('names every map it could not delete, and fails a strict build on it', async () => {
+    const dir = await build();
+    capture();
+    await chmod(dir, 0o555);
+
+    try {
+      await session({ silent: true }, {}).upload(dir);
+      const run = session({ silent: true }, {});
+      await run.upload(dir);
+      await run.cleanup();
+      expect(warnings.join('\n')).toMatch(/could not delete .*app\.js\.map .*published/);
+
+      const strict = session({ silent: true, strict: true }, {});
+      await strict.upload(dir);
+      await expect(strict.cleanup()).rejects.toThrow('1 source map(s) could not be deleted');
+    } finally {
+      await chmod(dir, 0o755);
+    }
+  });
+
+  it('skips the upload and the delete in a watch build, and under NODE_ENV=development', async () => {
+    const server = await ingest();
+    const dir = await build();
+    capture();
+
+    try {
+      const run = session({ key: 'tsl_sk_cli', host: server.host, release: 'r1', silent: true, debug: true }, {});
+      await run.upload(dir, true);
+      await run.cleanup();
+      const dev = session({ key: 'tsl_sk_cli', host: server.host, release: 'r1', silent: true }, { NODE_ENV: 'development' });
+      await dev.upload(dir);
+      await dev.cleanup();
+    } finally {
+      await server.close();
+    }
+
+    expect(server.requests).toBe(0);
+    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(logs.join('\n')).toContain('[debug] not uploading');
+  });
+
   it('keeps the maps when deletion is turned off', async () => {
     const dir = await build();
     capture();
@@ -271,7 +312,7 @@ describe('when the upload fails', () => {
 
     expect(outcome).toBeNull();
     expect(requests).toBe(0);
-    expect(warnings.join('\n')).toContain('source-map upload failed');
+    expect(warnings.join('\n')).toContain('could not be read as a source map');
     expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
   });
 

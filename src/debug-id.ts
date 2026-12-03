@@ -30,9 +30,11 @@ export function registrationSnippet(debugId: string): string {
   const id = JSON.stringify(debugId);
 
   return (
-    `!function(){try{var e="undefined"!=typeof window?window:` +
+    // globalThis first: a bundler that rewrites `global` into a `const` makes the bare name a
+    // temporal-dead-zone error here, and the catch would swallow the registration.
+    `!function(){try{var e="undefined"!=typeof globalThis?globalThis:` +
+    `"undefined"!=typeof window?window:` +
     `"undefined"!=typeof global?global:` +
-    `"undefined"!=typeof globalThis?globalThis:` +
     `"undefined"!=typeof self?self:{};` +
     `var n=(new e.Error).stack;` +
     `n&&(e.${REGISTRY_GLOBAL}=e.${REGISTRY_GLOBAL}||{},e.${REGISTRY_GLOBAL}[n]=${id},` +
@@ -71,6 +73,8 @@ export function snippetCount(code: string): number {
   return code.split(MARKER_GLOBAL).length - 1;
 }
 
+const DIRECTIVES_ONLY = /^(?:\s*(?:"[^"\\\n]*"|'[^'\\\n]*')\s*;)+\s*$/;
+
 export function insertionOffset(code: string): number | null {
   let offset = 0;
 
@@ -102,9 +106,11 @@ export function insertionOffset(code: string): number | null {
     break;
   }
 
-  if (offset === 0) return 0;
+  if (offset === 0 || code[offset - 1] === '\n') return offset;
 
-  return code[offset - 1] === '\n' ? offset : null;
+  const lineStart = code.lastIndexOf('\n', offset - 1) + 1;
+
+  return DIRECTIVES_ONLY.test(code.slice(lineStart, offset)) ? offset : null;
 }
 
 export interface Injection {
@@ -112,11 +118,7 @@ export interface Injection {
   readonly line: number | null;
 }
 
-export interface InjectOptions {
-  readonly prepend?: boolean;
-}
-
-export function inject(code: string, debugId: string, options: InjectOptions = {}): Injection {
+export function inject(code: string, debugId: string): Injection {
   let line: number | null = null;
   let result = code;
 
@@ -126,14 +128,16 @@ export function inject(code: string, debugId: string, options: InjectOptions = {
   // id and adding only the missing snippet keeps the map that is already filed under it.
   if (!hasSnippet(result)) {
     const snippet = registrationSnippet(debugId);
-    const offset = options.prepend === false ? null : insertionOffset(result);
+    const offset = insertionOffset(result);
 
     if (offset === null) {
       result = `${result}\n${snippet}\n`;
     } else {
-      // Lines before the insertion point are exactly the newlines before it.
-      line = countNewlines(result.slice(0, offset));
-      result = `${result.slice(0, offset)}${snippet}\n${result.slice(offset)}`;
+      // `"use strict";code` on one line: the snippet goes on a new line above, after a copy of the
+      // directives, so it runs first, in the same mode, and only whole lines move.
+      const at = result.lastIndexOf('\n', offset - 1) + 1;
+      line = countNewlines(result.slice(0, at));
+      result = `${result.slice(0, at)}${result.slice(at, offset)}${snippet}\n${result.slice(at)}`;
     }
   }
 

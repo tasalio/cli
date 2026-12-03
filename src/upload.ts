@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { basename, isAbsolute, relative, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
@@ -10,6 +10,7 @@ import {
   CONSERVATIVE_BATCH_BYTES,
   DEFAULT_HOST,
   MAX_FILE_BYTES,
+  MAX_READ_BYTES,
   MAX_REQUEST_BYTES,
   RECOMMENDED_BATCH_BYTES,
   REQUIRED_SCOPE,
@@ -33,6 +34,7 @@ export interface UploadOptions {
   rewriteSources?: boolean;
   root?: string;
   env?: Record<string, string | undefined>;
+  debug?: (line: string) => void;
 }
 
 export interface Limits {
@@ -78,6 +80,14 @@ export async function index(
 ): Promise<{ entry: UploadEntry; oversized: boolean; empty: boolean } | null> {
   if (artifact.map === null) return null;
 
+  // Sized before it is read, so a map too large to hold in a string is skipped, not fatal.
+  const size = (await stat(artifact.map)).size;
+  if (size > MAX_READ_BYTES) {
+    const entry = { name: basename(artifact.map), url: toUrl(urlPrefix, artifact.relative), debugId: '', bytes: size, sha256: '', mapSha256: '', injected: false };
+
+    return { entry, oversized: true, empty: false };
+  }
+
   const { body, injected, raw } = await build(artifact, options);
   const bytes = Buffer.byteLength(body);
 
@@ -91,9 +101,7 @@ export async function index(
       mapSha256: createHash('sha256').update(raw).digest('hex'),
       injected,
     },
-    // Reported, not thrown. One 20 MB chunk used to abort the whole upload, so a single
-    // pathological bundle cost symbolication for every other file in the build.
-    oversized: bytes > MAX_FILE_BYTES,
+    oversized: false,
     // A map with no mappings and no sources answers no question; Vite emits one per HTML entry.
     empty: isEmptyMap(raw),
   };
@@ -148,7 +156,8 @@ export function rewrite(mapJson: string, root?: string): string {
     sources: sources.map((source: unknown) => {
       if (typeof source !== 'string') return source;
 
-      let value = source.replace(SCHEME, '');
+      // `webpack://<namespace>/./x`, Next's `_N_E/x` and Turbopack's `[project]/x` all mean `x`.
+      let value = source.replace(SCHEME, '').replace(/^(?:_N_E\/|\[project\]\/)/, '').replace(/^[^/]+\/\.\//, '');
       if (root !== undefined && root !== '' && isAbsolute(value)) {
         const inside = relative(root, value);
         // Only when it is genuinely inside the root: `../../../home/other` is not a tidier path,
@@ -294,7 +303,9 @@ export async function send(
       if (options.signal?.aborted === true) throw options.signal.reason;
 
       if (attempt < attempts - 1 && retriable(error, isDefaultHost)) {
-        await sleep(backoffMs(attempt), options.signal);
+        const wait = backoffMs(attempt);
+        options.debug?.(`retry ${attempt + 2} of ${attempts} in ${seconds(wait)}: ${reason(error)}`);
+        await sleep(wait, options.signal);
         continue;
       }
       throw new UploadError(
@@ -320,7 +331,9 @@ export async function send(
     }
 
     if (RETRIABLE_STATUS.has(reply.status) && attempt < attempts - 1) {
-      await sleep(backoffMs(attempt, reply.header('retry-after')), options.signal);
+      const wait = backoffMs(attempt, reply.header('retry-after'));
+      options.debug?.(`retry ${attempt + 2} of ${attempts} in ${seconds(wait)}: HTTP ${reply.status}`);
+      await sleep(wait, options.signal);
       continue;
     }
 

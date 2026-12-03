@@ -9,14 +9,8 @@ import { tasalio } from '../../src/vite.js';
 /**
  * Vite 8, which is a different bundler wearing the same config.
  *
- * Vite 8 is Rolldown, and its minifier is Oxc, which runs AFTER `renderChunk` and strips comments
- * while leaving executable code alone. Everything this plugin does about ids has to survive that:
- *
- * - the `//# debugId=` comment is deleted, and put back in `generateBundle`;
- * - the id is still readable in between, from the string literal inside the snippet, which is why
- *   the snippet carries one at all;
- * - and the snippet is APPENDED rather than put at the top, because Oxc rebuilds the chunk's map
- *   from the code it is handed and there is no hook in between to account for an inserted line.
+ * Vite 8 is Rolldown, and its minifier is Oxc, which runs AFTER `renderChunk` and strips comments.
+ * The snippet goes in through `postBanner`, and the `//# debugId=` comment in `generateBundle`.
  *
  * Aliased as `vite8` in devDependencies so this and the Vite 7 fixtures can both run. 8.2.2 is
  * current stable, so this is the default path for a new project rather than a future concern.
@@ -100,26 +94,26 @@ describe('the vite plugin, on vite 8 (rolldown)', () => {
   });
 
   /**
-   * The snippet is APPENDED here, not prepended, and the map is left exactly as Rolldown made it.
-   *
-   * Rolldown's Oxc minifier runs after every `renderChunk` hook and rebuilds the chunk's map from
-   * the code it is handed, composed against a base that knows nothing about a line this plugin
-   * inserted — so a prepend there does not shift the map, it destroys it. Measured before this
-   * was fixed: the first segment of a Vite 8 chunk pointed at generated column 1, which is the
-   * middle of the injected IIFE. There is no hook between the two steps in which to correct it.
-   *
-   * So the assertion is that every segment of a build without the plugin is still there unchanged.
-   * Rolldown 1.3 adds one segment for the appended snippet itself, at the very end.
+   * Rolldown minifies after `renderChunk`, so the snippet goes in through `postBanner`, which
+   * Rolldown adds after minifying and accounts for in the map: every mapping moves down one line.
    */
-  it('leaves the map exactly as the bundler made it, because it appends here', async () => {
+  it('puts the snippet on the first line, and the map moves down by exactly that line', async () => {
     const root = await project();
     const stamped = await run(root, 'dist-with', true);
     const plain = await run(root, 'dist-without', false);
 
     expect(stamped.maps.length).toBeGreaterThanOrEqual(2);
-    const before = plain.maps.map((map) => map.mappings).sort();
-    stamped.maps.map((map) => map.mappings).sort().forEach((mappings, i) => expect(mappings.startsWith(before[i]!)).toBe(true));
-
+    expect(stamped.maps.map((map) => map.mappings).sort()).toEqual(plain.maps.map((map) => `;${map.mappings}`).sort());
+    for (const chunk of stamped.chunks) expect(chunk.code.split('\n')[0]).toContain(REGISTRY_GLOBAL);
     for (const map of stamped.maps) expect(map.debugId).toMatch(/^[0-9a-f]{8}-/);
+  });
+
+  it('names the files the same in two identical builds', async () => {
+    const root = await project();
+    const first = await run(root, 'dist-a', true);
+    const second = await run(root, 'dist-b', true);
+
+    expect(second.chunks.map((c) => c.name)).toEqual(first.chunks.map((c) => c.name));
+    expect(second.chunks.map((c) => existingDebugId(c.code))).toEqual(first.chunks.map((c) => existingDebugId(c.code)));
   });
 });

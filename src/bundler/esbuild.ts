@@ -38,11 +38,13 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
     setup(build: Build): void {
       const run = session(options);
       let warnedAboutHash = false;
+      let builds = 0;
 
       build.onEnd(async (result) => {
         // A failed build has nothing worth stamping, and stamping a partial output is worse than
         // leaving it alone.
         if ((result.errors ?? []).length > 0) return;
+        builds += 1;
 
         if (build.initialOptions.write === false) {
           console.warn('[tasalio] esbuild is configured with `write: false`, so there are no files to stamp; skipping');
@@ -89,10 +91,12 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
           }
         }
 
-        const dir = build.initialOptions.outdir ?? dirOf(build.initialOptions.outfile);
+        const outfile = build.initialOptions.outfile;
+        const dir = build.initialOptions.outdir ?? (outfile === undefined || outfile === '' ? '' : dirname(outfile));
         if (dir === '') return;
 
-        await run.upload(dir);
+        // A second build from the same setup is a watch or serve rebuild.
+        await run.upload(dir, builds > 1);
         await run.cleanup();
       });
     },
@@ -115,11 +119,4 @@ function mapOf(file: string, code: string): string | null {
 
 function hashed(options: { entryNames?: string; chunkNames?: string }): boolean {
   return (options.entryNames ?? '').includes('[hash]') || (options.chunkNames ?? '').includes('[hash]');
-}
-
-function dirOf(outfile: string | undefined): string {
-  if (outfile === undefined || outfile === '') return '';
-  const slash = outfile.lastIndexOf('/');
-
-  return slash === -1 ? '.' : outfile.slice(0, slash);
 }
