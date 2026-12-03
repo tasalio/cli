@@ -2,6 +2,9 @@ import { createServer, type Server } from 'node:http';
 import { describe, expect, it } from 'vitest';
 
 import { doctor } from '../src/commands/doctor.js';
+import { userAgent } from '../src/http.js';
+
+const agents: (string | undefined)[] = [];
 
 /**
  * `doctor` asks the server one question — would you take an upload from this key — by sending an
@@ -15,6 +18,7 @@ async function against(
 ): Promise<void> {
   const server: Server = createServer((request, response) => {
     request.resume();
+    agents.push(request.headers['user-agent']);
     if ((request.url ?? '').endsWith('/v1/health')) {
       response.writeHead(200).end('ok');
 
@@ -63,6 +67,13 @@ describe('doctor', () => {
     const throttled = await check({ status: 429, body: { error: 'rate_limited' } });
     expect(throttled.ok).toBeNull();
     expect(throttled.text).toContain('throttled');
+  });
+
+  it('names itself on every request', async () => {
+    agents.length = 0;
+    await check({ status: 400, body: { error: 'missing_release' } });
+
+    expect(agents).toEqual([userAgent(), userAgent()]);
   });
 
   it('tells a revoked key from a key without the scope', async () => {
