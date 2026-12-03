@@ -13,9 +13,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: pnpm
@@ -29,8 +29,8 @@ jobs:
   spec:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         id: spec
         continue-on-error: true
         with:
@@ -42,7 +42,7 @@ jobs:
         run: echo "::warning::Could not check out tasalio/spec; add a SPEC_TOKEN secret that can read it."
       - uses: pnpm/action-setup@v4
         if: steps.spec.outcome == 'success'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         if: steps.spec.outcome == 'success'
         with:
           node-version: 24
