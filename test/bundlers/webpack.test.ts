@@ -259,4 +259,34 @@ describe('a webpack build while ingest is down', () => {
     },
     120_000,
   );
+
+  it(
+    'stamps a watch build and uploads nothing from it',
+    async () => {
+      const root = await project();
+      const server = await down();
+      const warnings: string[] = [];
+      vi.spyOn(console, 'warn').mockImplementation((line: string) => void warnings.push(line));
+      const { default: webpack } = await import('webpack');
+      const compiler = webpack({
+        mode: 'production',
+        entry: join(root, 'src/main.js'),
+        devtool: 'hidden-source-map',
+        output: { path: join(root, 'dist'), filename: 'main.js' },
+        plugins: [new tasalioWebpack({ key: 'tsl_sk_cli', host: server.host, release: 'r1', silent: true, strict: true })],
+      });
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const watching = compiler.watch({}, (error) => watching.close(() => (error ? reject(error) : resolve())));
+        });
+      } finally {
+        await server.close();
+      }
+
+      expectStamped(await scripts(join(root, 'dist')));
+      expect(warnings.join('\n')).not.toContain('source-map upload failed');
+    },
+    120_000,
+  );
 });

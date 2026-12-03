@@ -1,5 +1,8 @@
 export const MAX_FILE_BYTES = 20_971_520;
 
+/** Never read past this: a map of several hundred MB would not fit in one string. */
+export const MAX_READ_BYTES = 104_857_600;
+
 export const MAX_REQUEST_BYTES = 62_914_560;
 
 export const RECOMMENDED_BATCH_BYTES = 16_777_216;

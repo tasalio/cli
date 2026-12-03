@@ -229,6 +229,12 @@ describe('tidying sources for the server', () => {
     expect(out.sources).toEqual(['src/App.tsx']);
   });
 
+  it('drops the webpack namespace, Next\'s _N_E and Turbopack\'s [project]', () => {
+    const out = JSON.parse(rewrite('{"version":3,"sources":["webpack://my-app/./src/a.ts","webpack://_N_E/./src/b.ts","turbopack:///[project]/src/c.tsx","webpack://_N_E/src/d.ts","src/e/./f.ts"]}'));
+
+    expect(out.sources).toEqual(['src/a.ts', 'src/b.ts', 'src/c.tsx', 'src/d.ts', 'src/e/./f.ts']);
+  });
+
   it('makes a build-machine path relative to the build root', () => {
     // `/home/runner/work/acme/acme/src/App.tsx` is both noise and the CI layout, and the ingest
     // never asked for either.

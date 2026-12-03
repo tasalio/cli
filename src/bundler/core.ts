@@ -27,6 +27,14 @@ export interface BundlerOptions {
   concurrency?: number;
   deadlineMs?: number;
   silent?: boolean;
+  /** Logs each retry, skip and the limits the server sent. Also `TASALIO_DEBUG=1`. */
+  debug?: boolean;
+  /** Extra headers on every request, such as one a proxy in front of ingest wants. */
+  headers?: Record<string, string>;
+  /** Globs, relative to the output directory, of files not to upload. */
+  ignore?: string[];
+  /** Tidy `webpack://`, `[project]/` and absolute paths in `sources`. Default true. */
+  rewriteSources?: boolean;
 }
 
 export interface Stamped {
@@ -36,9 +44,9 @@ export interface Stamped {
   readonly changed: boolean;
 }
 
-export function stamp(code: string, options: { prepend?: boolean } = {}): Stamped {
+export function stamp(code: string): Stamped {
   const debugId = existingDebugId(code) ?? deriveDebugId(code);
-  const injection = inject(code, debugId, options);
+  const injection = inject(code, debugId);
 
   return {
     code: injection.code,
@@ -84,7 +92,8 @@ export function isScript(name: string): boolean {
 }
 
 export interface Session {
-  upload(outDir: string): Promise<void>;
+  /** `watching` is a watch, dev-server or HMR rebuild: stamped, never uploaded or deleted. */
+  upload(outDir: string, watching?: boolean): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -97,6 +106,7 @@ export function session(options: BundlerOptions, env: Record<string, string | un
   const warn = (line: string): void => {
     console.warn(`[tasalio] ${line}`);
   };
+  const debug = options.debug ?? truthy(env['TASALIO_DEBUG']) ? (line: string): void => console.log(`[tasalio] [debug] ${line}`) : undefined;
 
   const key = options.key ?? env['TASALIO_CLI_KEY'] ?? '';
   // Default TRUE, not "only when a key is set". A build with no key is the case worth talking
@@ -141,8 +151,15 @@ export function session(options: BundlerOptions, env: Record<string, string | un
   let announced = false;
 
   return {
-    async upload(outDir: string): Promise<void> {
+    async upload(outDir: string, watching = false): Promise<void> {
       if (outDir === '' || (!wantsUpload && !wantsDelete)) return;
+      // A dev or watch build is never the one deployed, and under a dev server the files on disk
+      // are not the ones being served. Sentry skips here too.
+      if (watching || env['NODE_ENV'] === 'development') {
+        debug?.(`not uploading ${outDir}: ${watching ? 'a watch or dev-server build' : 'NODE_ENV is development'}`);
+
+        return;
+      }
 
       if (!announced) {
         announced = true;
@@ -196,6 +213,10 @@ export function session(options: BundlerOptions, env: Record<string, string | un
             // The chunks were stamped as they were rendered; a second pass would re-read every
             // file in the build and change nothing.
             inject: false,
+            ...(options.headers === undefined ? {} : { headers: options.headers }),
+            ...(options.ignore === undefined ? {} : { ignore: options.ignore }),
+            ...(options.rewriteSources === undefined ? {} : { rewriteSources: options.rewriteSources }),
+            ...(debug === undefined ? {} : { debug }),
             ...shaping(options, env, warn),
           },
           log,
@@ -210,16 +231,23 @@ export function session(options: BundlerOptions, env: Record<string, string | un
       }
 
       seen.set(outDir, summary.storedMaps.slice());
+      if (strict && summary.invalid > 0) throw new Error(`source-map upload failed: ${summary.invalid} source map(s) in ${outDir} could not be read.`);
     },
 
     async cleanup(): Promise<void> {
       if (!wantsDelete) return;
 
       let removed = 0;
-      for (const [dir, stored] of seen) removed += await removeMaps(dir, stored, warn);
+      let kept = 0;
+      for (const [dir, stored] of seen) {
+        const result = await removeMaps(dir, stored, warn);
+        removed += result.removed;
+        kept += result.kept;
+      }
 
       if (removed > 0) log(`removed ${removed} source map(s) from the build output`);
       seen.clear();
+      if (strict && kept > 0) throw new Error(`${kept} source map(s) could not be deleted and would be published with the build.`);
     },
   };
 }
@@ -257,8 +285,23 @@ export async function removeMaps(
   dir: string,
   stored: readonly StoredMap[] | null,
   warn: (line: string) => void,
-): Promise<number> {
+): Promise<{ removed: number; kept: number }> {
   const { artifacts } = await discover(dir).catch(() => ({ artifacts: [] }));
+  let kept = 0;
+  // A map left behind is the app's source on a public server, so every one is named.
+  const remove = async (path: string): Promise<boolean> => {
+    try {
+      await unlink(path);
+
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      kept += 1;
+      warn(`could not delete ${path} (${(error as Error).message}); it will be published with the build unless removed.`);
+
+      return false;
+    }
+  };
   const hashes = new Map<string, string>();
   for (const entry of stored ?? []) hashes.set(entry.map, entry.sha256);
 
@@ -278,13 +321,8 @@ export async function removeMaps(
       }
     }
 
-    try {
-      await unlink(artifact.map);
-      removed += 1;
-    } catch {
-      continue;
-    }
-
+    if (!(await remove(artifact.map))) continue;
+    removed += 1;
     await unpoint(artifact.file, warn);
   }
 
@@ -292,18 +330,12 @@ export async function removeMaps(
   // them publishes the stylesheets' sources just as plainly, and `sourcemap: true` emits both.
   // They are not artifacts, so they need their own sweep rather than a filter over the ones above.
   for (const file of await allFiles(dir).catch(() => [])) {
-    if (!file.endsWith('.css.map')) continue;
-    try {
-      await unlink(file);
-      removed += 1;
-    } catch {
-      continue;
-    }
-
+    if (!file.endsWith('.css.map') || !(await remove(file))) continue;
+    removed += 1;
     await unpoint(file.slice(0, -'.map'.length), warn);
   }
 
-  return removed;
+  return { removed, kept };
 }
 
 async function unpoint(file: string, warn: (line: string) => void): Promise<void> {

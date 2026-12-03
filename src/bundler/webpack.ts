@@ -5,7 +5,8 @@ interface Compiler {
     thisCompilation: { tap(name: string, fn: (compilation: Compilation) => void): void };
     afterEmit: { tapPromise(name: string, fn: (compilation: Compilation) => Promise<void>): void };
   };
-  options: { output?: { path?: string } };
+  options: { output?: { path?: string }; mode?: string };
+  watchMode?: boolean;
   webpack?: { Compilation?: { PROCESS_ASSETS_STAGE_OPTIMIZE_HASH?: number }; sources?: SourceLibrary };
 }
 
@@ -88,7 +89,7 @@ export class TasalioWebpackPlugin {
       const dir = compiler.options.output?.path ?? '';
       if (dir === '') return;
 
-      await run.upload(dir);
+      await run.upload(dir, compiler.watchMode === true || compiler.options.mode === 'development');
       await run.cleanup();
     });
   }
