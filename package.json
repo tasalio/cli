@@ -43,7 +43,8 @@
     "prepack": "pnpm build",
     "test": "vitest run",
     "test:bundlers": "vitest run --config vitest.bundlers.config.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "e2e": "node e2e/run.mjs"
   },
   "devDependencies": {
     "@rspack/core": "^1.6.0",
