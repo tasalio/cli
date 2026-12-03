@@ -97,7 +97,7 @@ export interface Session {
   cleanup(): Promise<void>;
 }
 
-export function session(options: BundlerOptions, env: Record<string, string | undefined> = process.env): Session {
+export function session(options: BundlerOptions, env: Record<string, string | undefined> = process.env, keepComments = false): Session {
   const log = (line: string): void => {
     if (options.silent !== true) console.log(`[tasalio] ${line}`);
   };
@@ -240,7 +240,7 @@ export function session(options: BundlerOptions, env: Record<string, string | un
       let removed = 0;
       let kept = 0;
       for (const [dir, stored] of seen) {
-        const result = await removeMaps(dir, stored, warn);
+        const result = await removeMaps(dir, stored, warn, keepComments);
         removed += result.removed;
         kept += result.kept;
       }
@@ -285,6 +285,7 @@ export async function removeMaps(
   dir: string,
   stored: readonly StoredMap[] | null,
   warn: (line: string) => void,
+  keepComments = false,
 ): Promise<{ removed: number; kept: number }> {
   const { artifacts } = await discover(dir).catch(() => ({ artifacts: [] }));
   let kept = 0;
@@ -323,7 +324,7 @@ export async function removeMaps(
 
     if (!(await remove(artifact.map))) continue;
     removed += 1;
-    await unpoint(artifact.file, warn);
+    if (!keepComments) await unpoint(artifact.file, warn);
   }
 
   // CSS maps are never uploaded — the server symbolicates JavaScript — but a build that emitted
@@ -332,7 +333,7 @@ export async function removeMaps(
   for (const file of await allFiles(dir).catch(() => [])) {
     if (!file.endsWith('.css.map') || !(await remove(file))) continue;
     removed += 1;
-    await unpoint(file.slice(0, -'.map'.length), warn);
+    if (!keepComments) await unpoint(file.slice(0, -'.map'.length), warn);
   }
 
   return { removed, kept };
