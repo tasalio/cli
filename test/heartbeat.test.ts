@@ -126,3 +126,13 @@ describe('agent install', () => {
     await expect(readFile(join(home, '.codeium', 'windsurf', 'mcp_config.json'))).rejects.toThrow();
   });
 });
+
+describe('setup prompt', () => {
+  it('asks for the DSN swap where Sentry is already installed', async () => {
+    const { setupPrompt } = await import('../src/commands/install.js');
+    const dir = await mkdtemp(join(tmpdir(), 'tasalio-app-'));
+    expect(await setupPrompt(dir)).toContain('Set up Tasalio');
+    await writeFile(join(dir, 'composer.json'), '{"require":{"sentry/sentry-laravel":"^4"}}');
+    expect(await setupPrompt(dir)).toContain('point its DSN at Tasalio');
+  });
+});

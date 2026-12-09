@@ -92,6 +92,16 @@ async function addServer(file: string, key: 'url' | 'serverUrl', url: string): P
   await writeFile(file, `${JSON.stringify(config, null, 2)}\n`);
 }
 
+const MANIFESTS = ['package.json', 'composer.json', 'requirements.txt', 'pyproject.toml', 'Gemfile', 'go.mod', 'Cargo.toml', 'pubspec.yaml'];
+
+export async function setupPrompt(dir: string): Promise<string> {
+  const texts = await Promise.all(MANIFESTS.map((name) => readFile(join(dir, name), 'utf8').catch(() => '')));
+
+  return texts.some((text) => /sentry/i.test(text))
+    ? 'Move this project from Sentry to Tasalio: keep the Sentry SDK, point its DSN at Tasalio, then check the first error arrives.'
+    : 'Set up Tasalio in this project, then check the first event and error arrive.';
+}
+
 export async function installAgents(
   names: readonly string[],
   options: { url: string; dryRun: boolean; out: Out; env: NodeJS.ProcessEnv },
@@ -131,8 +141,14 @@ export async function installAgents(
     options.out.say(`${agent.label.padEnd(18)} ${error ?? (options.dryRun ? `would ${done.join('; ')}` : 'installed')}`);
   }
   if (!options.dryRun && failed < chosen.length) {
+    const prompt = await setupPrompt(process.cwd());
+    const cli = chosen.find((agent) => agent.id === 'claude-code' || agent.id === 'codex');
     options.out.say('');
-    options.out.say('Restart the agent, sign in to Tasalio when it asks, then ask it: "Set up Tasalio in this project".');
+    options.out.say(
+      cli
+        ? `Start ${cli.label} here and sign in to Tasalio when it asks:\n  ${cli.id === 'codex' ? 'codex' : 'claude'} "${prompt}"`
+        : `Restart the agent, sign in to Tasalio when it asks, then ask it: "${prompt}"`,
+    );
   }
 
   return failed === 0 ? 0 : 1;
