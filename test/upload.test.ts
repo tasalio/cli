@@ -57,7 +57,7 @@ async function withServer(
         const captured = parseMultipart(
           Buffer.concat(chunks).toString('binary'),
           request.headers['content-type'] ?? '',
-          String(request.headers['x-tasalio-key'] ?? ''),
+          String(request.headers.authorization ?? ''),
         );
         seen.push(captured);
 
@@ -178,7 +178,7 @@ describe('upload', () => {
           silent,
         );
 
-        expect(seen[0]!.key).toBe('tsl_pk_secret');
+        expect(seen[0]!.key).toBe('Bearer tsl_pk_secret');
         expect(seen[0]!.release).toBe('web@1.4.2');
         expect(seen[0]!.dist).toBe('eu');
         expect(seen[0]!.urls).toEqual(['/assets/a.js']);

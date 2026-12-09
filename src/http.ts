@@ -32,7 +32,7 @@ export function userAgent(plugin?: string): string {
 export async function send(options: RequestOptions): Promise<Reply> {
   const headers: Record<string, string> = {
     'User-Agent': userAgent(options.plugin),
-    ...(options.key === undefined || options.key === '' ? {} : { 'X-Tasalio-Key': options.key }),
+    ...(options.key === undefined || options.key === '' ? {} : { Authorization: `Bearer ${options.key}` }),
     ...options.headers,
   };
 
