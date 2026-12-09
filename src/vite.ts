@@ -31,6 +31,7 @@ interface ResolvedConfigShape {
   base: string;
   root: string;
   build: { outDir: string };
+  env?: Record<string, string | undefined>;
 }
 
 export interface TasalioPluginOptions extends BundlerOptions {}
@@ -64,8 +65,9 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
       // on every dev-server start.
       release = options.release ?? (command === 'build' ? detectRelease({ ...process.env, ...env }) : '');
 
+      // Never TASALIO_KEY: on a server it is the secret key. The browser's public key is VITE_TASALIO_KEY,
+      // which Vite passes itself.
       const define = {
-        'import.meta.env.TASALIO_KEY': JSON.stringify(env['TASALIO_KEY'] ?? ''),
         'import.meta.env.TASALIO_HOST': JSON.stringify(env['TASALIO_HOST'] ?? ''),
         'import.meta.env.TASALIO_ENVIRONMENT': JSON.stringify(env['TASALIO_ENVIRONMENT'] ?? ''),
         'import.meta.env.TASALIO_RELEASE': JSON.stringify(release),
@@ -102,6 +104,9 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
 
     configResolved(raw: unknown) {
       const resolved = raw as ResolvedConfigShape;
+      if (/^tsl_sk_/.test(resolved.env?.['VITE_TASALIO_KEY'] ?? '')) {
+        throw new Error('[tasalio] VITE_TASALIO_KEY is a secret key (tsl_sk_), and Vite would put it in the browser bundle. Use the public key, tsl_pk_.');
+      }
 
       building = resolved.command === 'build';
       base = resolved.base;
