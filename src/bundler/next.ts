@@ -4,10 +4,15 @@ import { join } from 'node:path';
 
 import { audit, inject } from '../commands/inject.js';
 import { allFiles } from '../discover.js';
-import { disabled, session, type BundlerOptions } from './core.js';
+import { disabled, removeMaps, session, type BundlerOptions } from './core.js';
 import { TasalioWebpackPlugin } from './webpack.js';
 
 export type { BundlerOptions } from './core.js';
+
+export interface NextOptions extends BundlerOptions {
+  /** The browser maps were made for this upload and nothing else: every one is deleted once it was tried, whatever came of it. `withTasalio` sets it for the maps it turned on. */
+  ownMaps?: boolean;
+}
 
 type Hook = (context: { distDir: string; projectDir?: string }) => Promise<void> | void;
 
@@ -23,7 +28,8 @@ interface NextConfig {
 /**
  * Wraps next.config: browser source maps on, Turbopack's own debug ids on (Next 16 and later),
  * webpack builds stamped by the webpack plugin, and the upload in `runAfterProductionCompile`,
- * after the user's own hook.
+ * after the user's own hook. Next has that hook from 15.4; on an older one the config is left as
+ * it is, because maps turned on with nothing to delete them afterwards would be served.
  *
  * ```js
  * const { withTasalio } = require('@tasalio/cli/next');
@@ -38,15 +44,31 @@ export function withTasalio<C>(config: C, options: BundlerOptions = {}): C {
   return wrap(config, options) as C;
 }
 
+let told = false;
+
 function wrap<C>(raw: C, options: BundlerOptions): C {
   if (disabled(options) || raw === null || typeof raw !== 'object') return raw;
+
+  const version = nextVersion();
+  const [major = 0, minor = 0] = version.split('.').map(Number);
+  if (!(major > 15 || (major === 15 && minor >= 4))) {
+    if (!told) {
+      console.warn(
+        `[tasalio] withTasalio() left next.config as it is: source maps are uploaded from compiler.runAfterProductionCompile, which Next.js has from 15.4, and ${version === '' ? 'no Next.js was found in this app' : `this is Next.js ${version}`}. Upgrade Next.js to have them uploaded.`,
+      );
+    }
+    told = true;
+
+    return raw;
+  }
 
   const config = raw as NextConfig;
   const userHook = config.compiler?.runAfterProductionCompile;
   const userWebpack = config.webpack;
   const stamping = options.injectDebugIds !== false;
-  // Maps the app turned on itself are its business; the ones turned on here are removed after upload.
+  // Maps the app turned on itself, or asked to keep, are its business; the ones turned on here never outlive the build.
   const ours = {
+    ownMaps: config.productionBrowserSourceMaps === undefined && options.deleteSourcemapsAfterUpload !== false,
     deleteSourcemapsAfterUpload: config.productionBrowserSourceMaps !== true,
     ...(config.basePath ? { urlPrefix: `~${config.basePath}/_next/static` } : {}),
     ...options,
@@ -56,7 +78,7 @@ function wrap<C>(raw: C, options: BundlerOptions): C {
   return {
     ...config,
     productionBrowserSourceMaps: config.productionBrowserSourceMaps ?? true,
-    ...(stamping && nextMajor() >= 16 ? { turbopack: { ...config.turbopack, debugIds: true } } : {}),
+    ...(stamping && major >= 16 ? { turbopack: { ...config.turbopack, debugIds: true } } : {}),
     webpack: (webpackConfig: { plugins?: unknown[] }, context: { dev?: boolean }) => {
       const out = (userWebpack === undefined ? webpackConfig : userWebpack(webpackConfig, context)) as { plugins?: unknown[] };
       if (stamping && context.dev !== true && out !== null && typeof out === 'object') {
@@ -75,13 +97,11 @@ function wrap<C>(raw: C, options: BundlerOptions): C {
   } as C;
 }
 
-function nextMajor(): number {
+function nextVersion(): string {
   try {
-    const version = String((createRequire(join(process.cwd(), 'package.json'))('next/package.json') as { version?: unknown }).version);
-
-    return Number(version.split('.')[0]) || 0;
+    return String((createRequire(join(process.cwd(), 'package.json'))('next/package.json') as { version: unknown }).version);
   } catch {
-    return 0;
+    return '';
   }
 }
 
@@ -92,14 +112,14 @@ function nextMajor(): number {
  * rewritten. Only an older Turbopack build without ids is stamped here, and never under
  * `experimental.sri`, whose hashes are already taken.
  */
-export function tasalioNext(options: BundlerOptions = {}): Hook {
+export function tasalioNext(options: NextOptions = {}): Hook {
   return async ({ distDir }) => {
-    if (disabled(options)) return;
+    const client = join(distDir, 'static');
+    const server = join(distDir, 'server');
+    const sri = existsSync(join(server, 'subresource-integrity-manifest.json'));
 
     try {
-      const client = join(distDir, 'static');
-      const server = join(distDir, 'server');
-      const sri = existsSync(join(server, 'subresource-integrity-manifest.json'));
+      if (disabled(options)) return;
       const serverMaps = (await allFiles(server).catch(() => [])).some((file) => file.endsWith('.js.map'));
 
       for (const [dir, urlPrefix, keep] of [
@@ -113,7 +133,7 @@ export function tasalioNext(options: BundlerOptions = {}): Hook {
         const run = session({
           urlPrefix,
           ...options,
-          ...(keep ? { deleteSourcemapsAfterUpload: false } : {}),
+          ...(keep || options.ownMaps === true ? { deleteSourcemapsAfterUpload: false } : {}),
         }, process.env, sri); // Under SRI the chunks are hashed: the maps go, the comments naming them stay.
         await run.upload(dir);
         await run.cleanup();
@@ -122,6 +142,12 @@ export function tasalioNext(options: BundlerOptions = {}): Hook {
       // Next rethrows a hook's error and fails the build; that is for `strict` to ask for.
       if (options.strict === true) throw error;
       console.warn(`[tasalio] ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      if (options.ownMaps === true) {
+        const { removed, kept } = await removeMaps(client, null, (line) => console.warn(`[tasalio] ${line}`), sri, true);
+        if (removed > 0 && options.silent !== true) console.log(`[tasalio] removed ${removed} source map(s) from the build output`);
+        if (kept > 0 && options.strict === true) throw new Error(`${kept} source map(s) could not be deleted and would be published with the build.`);
+      }
     }
   };
 }

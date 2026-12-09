@@ -286,6 +286,7 @@ export async function removeMaps(
   stored: readonly StoredMap[] | null,
   warn: (line: string) => void,
   keepComments = false,
+  every = false,
 ): Promise<{ removed: number; kept: number }> {
   const { artifacts } = await discover(dir).catch(() => ({ artifacts: [] }));
   let kept = 0;
@@ -330,8 +331,9 @@ export async function removeMaps(
   // CSS maps are never uploaded — the server symbolicates JavaScript — but a build that emitted
   // them publishes the stylesheets' sources just as plainly, and `sourcemap: true` emits both.
   // They are not artifacts, so they need their own sweep rather than a filter over the ones above.
+  // With `every`, so does a map no chunk names, like the one Next writes for its nomodule polyfills.
   for (const file of await allFiles(dir).catch(() => [])) {
-    if (!file.endsWith('.css.map') || !(await remove(file))) continue;
+    if (!file.endsWith(every ? '.map' : '.css.map') || !(await remove(file))) continue;
     removed += 1;
     if (!keepComments) await unpoint(file.slice(0, -'.map'.length), warn);
   }
