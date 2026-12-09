@@ -5,6 +5,7 @@ import { doctor } from '../src/commands/doctor.js';
 import { userAgent } from '../src/http.js';
 
 const agents: (string | undefined)[] = [];
+const keys: (string | undefined)[] = [];
 
 /**
  * `doctor` asks the server one question — would you take an upload from this key — by sending an
@@ -19,6 +20,7 @@ async function against(
   const server: Server = createServer((request, response) => {
     request.resume();
     agents.push(request.headers['user-agent']);
+    if ((request.url ?? '').endsWith('/v1/sourcemaps')) keys.push(request.headers.authorization);
     if ((request.url ?? '').endsWith('/v1/health')) {
       response.writeHead(200).end('ok');
 
@@ -74,6 +76,13 @@ describe('doctor', () => {
     await check({ status: 400, body: { error: 'missing_release' } });
 
     expect(agents).toEqual([userAgent(), userAgent()]);
+  });
+
+  it('sends the key as a bearer token', async () => {
+    keys.length = 0;
+    await check({ status: 400, body: { error: 'missing_release' } });
+
+    expect(keys).toEqual(['Bearer tsl_sk_0123456789abcdef']);
   });
 
   it('tells a revoked key from a key without the scope', async () => {

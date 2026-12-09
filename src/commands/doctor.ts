@@ -52,7 +52,7 @@ async function checkKey(host: string, key: string, timeoutMs: number): Promise<C
   try {
     response = await fetch(`${host}/v1/sourcemaps`, {
       method: 'POST',
-      headers: { 'X-Tasalio-Key': key, 'User-Agent': userAgent() },
+      headers: { Authorization: `Bearer ${key}`, 'User-Agent': userAgent() },
       body: new FormData(),
       redirect: 'manual',
       signal: AbortSignal.timeout(timeoutMs),

@@ -24,7 +24,7 @@ beforeAll(async () => {
     let body = '';
     request.on('data', (chunk) => (body += chunk));
     request.on('end', () => {
-      seen.push({ path: request.url ?? '', agent: String(request.headers['user-agent']), key: String(request.headers['x-tasalio-key']), body });
+      seen.push({ path: request.url ?? '', agent: String(request.headers['user-agent']), key: String(request.headers.authorization), body });
       response.writeHead(202, { 'content-type': 'application/json' }).end('{"ok":true}');
     });
   });
@@ -72,7 +72,7 @@ describe('HTTPS through HTTPS_PROXY', () => {
       expect(reply.status).toBe(202);
       expect(reply.text).toBe('{"ok":true}');
       expect(tunnels).toEqual([`localhost:${port(ingest)}`]);
-      expect(seen.at(-1)).toMatchObject({ path: '/v1/sourcemaps/check', key: 'tsl_sk_x', body: '{"sha256":[]}' });
+      expect(seen.at(-1)).toMatchObject({ path: '/v1/sourcemaps/check', key: 'Bearer tsl_sk_x', body: '{"sha256":[]}' });
       expect(seen.at(-1)!.agent).toMatch(/^tasalio-cli\/\S+ \(node\/\S+\) vite$/);
     } finally {
       setDefaultCACertificates(defaults);
