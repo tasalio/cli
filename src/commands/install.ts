@@ -74,10 +74,37 @@ export const AGENTS: Agent[] = [
   },
 ];
 
-function onPath(command: string, env: Env): boolean {
-  const names = process.platform === 'win32' ? [`${command}.cmd`, `${command}.exe`] : [command];
+function find(command: string, path: string, platform: NodeJS.Platform): string | undefined {
+  const names = platform === 'win32' ? [`${command}.cmd`, `${command}.exe`] : [command];
 
-  return env.path.split(delimiter).some((dir) => dir !== '' && names.some((name) => existsSync(join(dir, name))));
+  return path.split(delimiter).filter((dir) => dir !== '').flatMap((dir) => names.map((name) => join(dir, name))).find((file) => existsSync(file));
+}
+
+function onPath(command: string, env: Env): boolean {
+  return find(command, env.path, process.platform) !== undefined;
+}
+
+const CMD_SPECIAL = /([()\][%!^"`<>&|;, *?])/g;
+
+/**
+ * What to spawn for a step. An agent installed through npm is a `.cmd` shim on Windows, which Node
+ * does not start: it runs through cmd.exe. Each argument is quoted for the program that reads it
+ * last, then every character cmd.exe acts on gets a caret, twice over: cmd.exe reads the line, and
+ * reads it again where the shim hands `%*` on.
+ */
+export function invocation(
+  run: readonly string[],
+  path: string,
+  platform: NodeJS.Platform = process.platform,
+): [file: string, args: string[], options: { windowsVerbatimArguments?: true }] {
+  const file = find(run[0]!, path, platform) ?? run[0]!;
+  if (platform !== 'win32' || !/\.cmd$/i.test(file)) return [file, run.slice(1), {}];
+
+  const quoted = run.slice(1).map((arg) =>
+    `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`.replace(CMD_SPECIAL, '^$1').replace(CMD_SPECIAL, '^$1'),
+  );
+
+  return [process.env['ComSpec'] ?? 'cmd.exe', ['/d', '/s', '/c', `"${[file.replace(CMD_SPECIAL, '^$1'), ...quoted].join(' ')}"`], { windowsVerbatimArguments: true }];
 }
 
 async function addServer(file: string, key: 'url' | 'serverUrl', url: string): Promise<void> {
@@ -130,7 +157,8 @@ export async function installAgents(
       if ('file' in step) {
         await addServer(step.file, step.key, options.url).catch((e: unknown) => (error = e instanceof Error ? e.message : String(e)));
       } else {
-        const result = spawnSync(step.run[0]!, step.run.slice(1), { encoding: 'utf8', env: options.env });
+        const [file, args, verbatim] = invocation(step.run, env.path);
+        const result = spawnSync(file, args, { encoding: 'utf8', env: options.env, ...verbatim });
         // A marketplace that is already added fails the add; the install after it still works.
         if (result.status !== 0 && step.again !== true) error = `${what} failed: ${(result.stderr || result.error?.message || '').trim().split('\n').at(-1)}`;
       }
