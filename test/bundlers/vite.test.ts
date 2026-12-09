@@ -18,8 +18,8 @@ afterEach(() => {
 });
 
 describe('the vite plugin', () => {
-  it('exposes the TASALIO_* variables to the bundle, never the CLI key', async () => {
-    vi.stubEnv('TASALIO_KEY', 'tsl_pk_test');
+  it('exposes the host, environment and release to the bundle, never a key', async () => {
+    vi.stubEnv('TASALIO_KEY', 'tsl_sk_server_secret');
     vi.stubEnv('TASALIO_HOST', 'https://in.example.test');
     vi.stubEnv('TASALIO_ENVIRONMENT', 'staging');
     vi.stubEnv('TASALIO_RELEASE', 'r1');
@@ -28,12 +28,20 @@ describe('the vite plugin', () => {
     const result = await configHook(tasalio())({}, { command: 'build', mode: 'production' });
     const define = result['define'] as Record<string, string>;
 
-    expect(define['import.meta.env.TASALIO_KEY']).toBe('"tsl_pk_test"');
+    expect(define['import.meta.env.TASALIO_KEY']).toBeUndefined();
+    expect(JSON.stringify(define)).not.toContain('tsl_sk_');
     expect(define['import.meta.env.TASALIO_HOST']).toBe('"https://in.example.test"');
     expect(define['import.meta.env.TASALIO_ENVIRONMENT']).toBe('"staging"');
     expect(define['import.meta.env.TASALIO_RELEASE']).toBe('"r1"');
     expect(JSON.stringify(define)).not.toContain('tsl_pk_secret_ci');
     expect(Object.keys(define).join()).not.toContain('CLI');
+  });
+
+  it('refuses a secret key in VITE_TASALIO_KEY, which Vite puts in the browser bundle', () => {
+    const resolved = (env: Record<string, string>) => () => tasalio().configResolved({ command: 'build', base: '/', root: '/app', build: { outDir: 'dist' }, env });
+
+    expect(resolved({ VITE_TASALIO_KEY: 'tsl_sk_abc' })).toThrow(/secret key/);
+    expect(resolved({ VITE_TASALIO_KEY: 'tsl_pk_abc' })).not.toThrow();
   });
 
   it('defaults the release to the full commit sha when TASALIO_RELEASE is unset', async () => {
