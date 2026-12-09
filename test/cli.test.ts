@@ -1,5 +1,5 @@
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -206,17 +206,26 @@ describe('what a failed upload costs', () => {
     expect(err).toEqual([]);
   });
 
-  it('deletes the maps after a successful upload only', async () => {
-    const failed = await build();
-    await against(500, {}, (host) => upload(failed, host, '--delete-after'));
-    expect(await readFile(join(failed, 'app.js.map'), 'utf8')).toContain('mappings');
+  it('deletes every map with --delete-after, duplicate and empty ones too, and still exits non-zero when the upload failed', async () => {
+    const withCopies = async (): Promise<string> => {
+      const dir = await build();
+      const files = { 'a.js': 'const a=1;\n', 'copy.js': 'const a=1;\n', 'e.js': 'e();\n', 'e.js.map': '{"version":3,"sources":[],"mappings":""}' };
+      for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content, 'utf8');
+      for (const name of ['a.js.map', 'copy.js.map']) await writeFile(join(dir, name), '{"version":3,"sources":["a.ts"],"mappings":"AAAA"}', 'utf8');
 
-    const worked = await build();
+      return dir;
+    };
+
+    const failed = await withCopies();
+    expect((await against(500, {}, (host) => upload(failed, host, '--delete-after'))).code).not.toBe(0);
+    expect((await readdir(failed)).filter((f) => f.endsWith('.map'))).toEqual([]);
+    expect(await readFile(join(failed, 'app.js'), 'utf8')).not.toContain('sourceMappingURL');
+
+    const worked = await withCopies();
     const { code, out } = await against(201, { stored: 1, artifacts: [] }, (host) => upload(worked, host, '--delete-after', '--json'));
     expect(code).toBe(0);
-    await expect(readFile(join(worked, 'app.js.map'), 'utf8')).rejects.toThrow();
-    expect(await readFile(join(worked, 'app.js'), 'utf8')).not.toContain('sourceMappingURL');
-    expect(JSON.parse(out.at(-1)!)).toMatchObject({ type: 'sourcemaps.upload', uploaded: 1, deleted: 1 });
+    expect((await readdir(worked)).filter((f) => f.endsWith('.map'))).toEqual([]);
+    expect(JSON.parse(out.at(-1)!)).toMatchObject({ type: 'sourcemaps.upload', uploaded: 2, duplicates: 1, empty: 1, deleted: 4 });
   });
 
   it('exits 1 for --strict finding warnings in an upload that worked', async () => {

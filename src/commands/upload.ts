@@ -20,12 +20,6 @@ import { timeoutFor } from '../http.js';
 import { normalise } from '../url.js';
 import { audit, inject } from './inject.js';
 
-export interface StoredMap {
-  readonly map: string;
-  readonly chunk: string;
-  readonly sha256: string;
-}
-
 export interface UploadSummary {
   readonly stored: number;
   readonly uploaded: number;
@@ -38,7 +32,6 @@ export interface UploadSummary {
   readonly bytes: number;
   readonly injected: number;
   readonly uninjected: number;
-  readonly storedMaps: StoredMap[];
   readonly warnings: string[];
   readonly limits?: Limits | null;
 }
@@ -225,14 +218,8 @@ async function run(
       alreadyStored: 0,
       bytes,
       uninjected: uninjected.length,
-      storedMaps: [],
     };
   }
-
-  const stored = (items: ReadonlyArray<{ artifact: Artifact; entry: UploadEntry }>): StoredMap[] =>
-    items
-      .filter((item): item is { artifact: Artifact & { map: string }; entry: UploadEntry } => item.artifact.map !== null)
-      .map((item) => ({ map: item.artifact.map, chunk: item.artifact.file, sha256: item.entry.mapSha256 }));
 
   const { stored: already, limits, status, code } = await preflight(options, indexed.map((item) => item.entry.sha256));
   // The pre-flight answers "none" to every failure, this one included, and an upload that has
@@ -266,7 +253,6 @@ async function run(
       alreadyStored,
       bytes: 0,
       uninjected: uninjected.length,
-      storedMaps: stored(accepted),
     };
     summarise(log, summary);
 
@@ -335,7 +321,6 @@ async function run(
       alreadyStored,
       bytes,
       uninjected: uninjected.length,
-      storedMaps: stored([...accepted.filter((item) => already.has(item.entry.sha256)), ...sent]),
     });
 
     throw error;
@@ -349,7 +334,6 @@ async function run(
     alreadyStored,
     bytes,
     uninjected: uninjected.length,
-    storedMaps: stored([...accepted.filter((item) => already.has(item.entry.sha256)), ...sent]),
   };
   summarise(log, summary);
 
@@ -386,7 +370,6 @@ function nothing(partial: {
     alreadyStored: 0,
     bytes: 0,
     uninjected: 0,
-    storedMaps: [],
   };
 }
 

@@ -49,7 +49,7 @@ npm i -D @tasalio/cli      # or run it once: npx @tasalio/cli <command>
 
 ## Source maps from your bundler
 
-Each plugin stamps a debug id into every chunk and its map, uploads the maps when the build ends, then deletes them from the output. It reads `TASALIO_CLI_KEY` (the CLI key, scope `cli`) and the release from `TASALIO_RELEASE` or the CI commit. Turn on source maps in the bundler; `hidden` maps are best. A failed upload warns and never fails the build unless you pass `strict: true`. Watch, dev-server and `NODE_ENV=development` builds are stamped but never uploaded.
+Each plugin stamps a debug id into every chunk and its map, uploads the maps when the build ends, then deletes every map from the output, and the `sourceMappingURL` comments that named them, whatever came of the upload: stored, duplicate, empty or failed. It reads `TASALIO_CLI_KEY` (the CLI key, scope `cli`) and the release from `TASALIO_RELEASE` or the CI commit. Turn on source maps in the bundler; `hidden` maps are best. A failed upload warns and never fails the build unless you pass `strict: true`. Watch, dev-server and `NODE_ENV=development` builds are stamped but never uploaded.
 
 ```js
 // vite.config.js
@@ -110,7 +110,7 @@ Hermes bytecode keeps the id in its strings, so the composed Hermes map is filed
 | `errorHandler` | none | Gets the upload error instead of the warning. |
 | `injectDebugIds` | `true` | |
 | `uploadSourcemaps` | `true` | |
-| `deleteSourcemapsAfterUpload` | `true` while uploading | Only maps that were stored are deleted. |
+| `deleteSourcemapsAfterUpload` | `true` while uploading | Every map is deleted, whatever came of the upload. |
 | `ignore` | none | Globs, relative to the output, not to upload. |
 | `rewriteSources` | `true` | Drops `webpack://`, `_N_E/` and `[project]/` from `sources`. |
 | `headers` | none | Extra request headers. |
@@ -132,7 +132,7 @@ Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
 | `keys create [cli\|otlp\|write] --to gh\|vercel\|netlify\|fly\|env-file` | Make a CLI key (`cli`, the default), a secret key (`otlp`) or a public key (`write`) and put it straight into that secret store, as `TASALIO_CLI_KEY` or `TASALIO_KEY`. The key is never printed. |
 | `init`, `agent install [id …]` | Find Claude Code, Codex, Cursor, VS Code, Copilot CLI, Windsurf and Antigravity, and add Tasalio to each. `--dry-run` shows the steps. |
 | `tools`, `call <tool> k=v`, `status`, `changes`, `sql "<q>"`, `agents-md --write` | Tasalio for agents that cannot use MCP. |
-| `sourcemaps upload <dir> [--delete-after] [--soft]` | Stamp, then upload. With `--delete-after` the maps are removed only after they are stored. `--bundle <file> --bundle-sourcemap <map>` uploads one React Native bundle's map instead. |
+| `sourcemaps upload <dir> [--delete-after] [--soft]` | Stamp, then upload. With `--delete-after` every map is removed afterwards, whatever came of the upload; a failed upload still exits non-zero. `--bundle <file> --bundle-sourcemap <map>` uploads one React Native bundle's map instead. |
 | `sourcemaps inject <dir>`, `check <dir>`, `resolve <map>`, `explain <issue>` | Stamp only; see what the server holds; resolve a position; see why an issue's frames did not resolve. |
 | `release` | Print the release the SDK and uploads will use. No network. |
 | `deploys new --env production` | Record a deploy of the release. |

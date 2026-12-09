@@ -52,7 +52,6 @@ export interface UploadEntry {
   readonly debugId: string;
   readonly bytes: number;
   readonly sha256: string;
-  readonly mapSha256: string;
   readonly injected: boolean;
 }
 
@@ -83,7 +82,7 @@ export async function index(
   // Sized before it is read, so a map too large to hold in a string is skipped, not fatal.
   const size = (await stat(artifact.map)).size;
   if (size > MAX_READ_BYTES) {
-    const entry = { name: basename(artifact.map), url: toUrl(urlPrefix, artifact.relative), debugId: '', bytes: size, sha256: '', mapSha256: '', injected: false };
+    const entry = { name: basename(artifact.map), url: toUrl(urlPrefix, artifact.relative), debugId: '', bytes: size, sha256: '', injected: false };
 
     return { entry, oversized: true, empty: false };
   }
@@ -98,7 +97,6 @@ export async function index(
       debugId: debugIdOf(body),
       bytes,
       sha256: createHash('sha256').update(body).digest('hex'),
-      mapSha256: createHash('sha256').update(raw).digest('hex'),
       injected,
     },
     oversized: false,

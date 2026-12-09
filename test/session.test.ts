@@ -125,24 +125,29 @@ describe('what a plugin does after the build', () => {
     expect((await readdir(dir)).sort()).toEqual(['app.css', 'app.js']);
   });
 
-  it('leaves a map that changed after it was uploaded', async () => {
-    // Turbopack rewrites files while later stages are still running, and a map deleted there is
-    // one the server never received.
+  it('removes a duplicate, an empty and an unnamed map along with the uploaded one', async () => {
     const server = await ingest();
-    const dir = await build();
+    const dir = await build({
+      'a.js': 'const a=1;\n',
+      'a.js.map': MAP,
+      'copy.js': 'const a=1;\n',
+      'copy.js.map': MAP,
+      'e.js': 'e();\n',
+      'e.js.map': '{"version":3,"sources":[],"mappings":""}',
+      'polyfills.js.map': MAP,
+    });
     capture();
 
     try {
       const run = session({ key: 'tsl_sk_cli', host: server.host, release: 'r1', silent: true }, {});
       await run.upload(dir);
-      await writeFile(join(dir, 'app.js.map'), '{"version":3,"sources":["b.ts"],"mappings":"AAAA"}', 'utf8');
       await run.cleanup();
     } finally {
       await server.close();
     }
 
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
-    expect(warnings.join('\n')).toContain('changed after it was uploaded');
+    expect(warnings.join('\n')).toContain('same debug id');
+    expect((await readdir(dir)).sort()).toEqual(['a.js', 'app.js', 'copy.js', 'e.js']);
   });
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('names every map it could not delete, and fails a strict build on it', async () => {
@@ -246,21 +251,18 @@ describe('when the upload fails', () => {
     expect(warnings.join('\n')).toContain('source-map upload failed: Ingest rejected the upload (HTTP 500).');
   });
 
-  it('leaves the maps where they are, and says that a deploy of that directory publishes them', async () => {
-    const { dir } = await failing({});
+  it('removes the maps all the same, duplicates included, and the comments that pointed at them', async () => {
+    const { dir } = await failing({}, {}, { 'a.js': 'const a=1;\n', 'a.js.map': MAP, 'copy.js': 'const a=1;\n', 'copy.js.map': MAP });
 
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
-    expect(await readFile(join(dir, 'app.js'), 'utf8')).toContain('sourceMappingURL');
-    expect(warnings.join('\n')).toContain('left in place');
-    expect(warnings.join('\n')).toContain(dir);
+    expect((await readdir(dir)).sort()).toEqual(['a.js', 'app.js', 'copy.js']);
+    expect(await readFile(join(dir, 'app.js'), 'utf8')).not.toContain('sourceMappingURL');
     expect(warnings.join('\n')).toContain('strict');
   });
 
-  it('does not mention the maps when they were being kept anyway', async () => {
+  it('keeps the maps when deletion is turned off', async () => {
     const { dir } = await failing({ deleteSourcemapsAfterUpload: false });
 
     expect(warnings.join('\n')).toContain('source-map upload failed');
-    expect(warnings.join('\n')).not.toContain('left in place');
     expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
   });
 
@@ -279,7 +281,7 @@ describe('when the upload fails', () => {
 
     expect(warnings.join('\n')).toContain('The key was rejected.');
     expect(warnings.join('\n')).toContain('TASALIO_CLI_KEY');
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(dir)).toEqual(['app.js']);
   });
 
   it('warns when the host cannot be reached at all', async () => {
@@ -296,7 +298,7 @@ describe('when the upload fails', () => {
 
     expect(warnings.join('\n')).toContain(`Could not reach ${gone.host}`);
     expect(warnings.join('\n')).toContain('ECONNREFUSED');
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(dir)).toEqual(['app.js']);
   });
 
   it('warns about an empty release before any request, rather than relaying the server', async () => {
@@ -305,7 +307,7 @@ describe('when the upload fails', () => {
     expect(requests).toBe(0);
     expect(warnings.join('\n')).toContain('source-map upload failed: There is no release');
     expect(warnings.join('\n')).toContain('TASALIO_RELEASE');
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(dir)).toEqual(['app.js']);
   });
 
   it('warns about a map that is not JSON', async () => {
@@ -314,7 +316,7 @@ describe('when the upload fails', () => {
     expect(outcome).toBeNull();
     expect(requests).toBe(0);
     expect(warnings.join('\n')).toContain('could not be read as a source map');
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(dir)).toEqual(['app.js']);
   });
 
   it('warns about a directory it cannot read', async () => {
@@ -332,8 +334,7 @@ describe('when the upload fails', () => {
     expect(warnings.join('\n')).toContain('source-map upload failed');
   });
 
-  it('still removes the maps of an output that did upload', async () => {
-    // A client bundle that went up and an SSR bundle that did not: only the second one stays.
+  it('removes the maps of every output, whether its upload worked or not', async () => {
     const good = await ingest();
     const bad = await ingest(500);
     const client = await build();
@@ -351,7 +352,7 @@ describe('when the upload fails', () => {
     }
 
     expect(await readdir(client)).toEqual(['app.js']);
-    expect((await readdir(ssr)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(ssr)).toEqual(['app.js']);
   });
 
   it('fails the build under strict, with the reason and the hint', async () => {
@@ -359,7 +360,7 @@ describe('when the upload fails', () => {
 
     expect(outcome).toBeInstanceOf(Error);
     expect((outcome as Error).message).toContain('source-map upload failed: Ingest rejected the upload (HTTP 500).');
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(dir)).toEqual(['app.js']);
   });
 
   it('reads strict from TASALIO_STRICT, for a pipeline that cannot edit the config', async () => {
@@ -379,7 +380,7 @@ describe('when the upload fails', () => {
     expect(outcome).toBeNull();
     expect(seen).toHaveLength(1);
     expect(seen[0]!.message).toContain('HTTP 500');
-    expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+    expect(await readdir(dir)).toEqual(['app.js']);
   });
 
   it('lets errorHandler fail the build by throwing', async () => {
@@ -653,7 +654,7 @@ describe('the Next.js post-compile hook', () => {
     expect(await left(distDir)).toEqual(['page.js', 'polyfills-42372ed130431b0a.js']);
   });
 
-  it('keeps the maps of an app that serves them itself when the upload fails, and the ones it did not store', async () => {
+  it('removes every map whether the upload worked or not, and keeps them all for an app that serves them itself', async () => {
     const { tasalioNext } = await import('../src/bundler/next.js');
     const refused = await ingest(401, 'invalid_api_key');
     const stored = await ingest();
@@ -663,7 +664,7 @@ describe('the Next.js post-compile hook', () => {
     try {
       const failed = await ownBuild();
       await tasalioNext({ host: refused.host, key: 'tsl_sk_revoked', release: 'r1', silent: true })({ distDir: failed });
-      expect(await left(failed)).toEqual(all);
+      expect(await left(failed)).toEqual(['page.js', 'polyfills-42372ed130431b0a.js']);
 
       const kept = await ownBuild();
       await tasalioNext({ host: stored.host, key: 'tsl_sk_cli', release: 'r1', silent: true, deleteSourcemapsAfterUpload: false })({ distDir: kept });
@@ -671,7 +672,7 @@ describe('the Next.js post-compile hook', () => {
 
       const uploaded = await ownBuild();
       await tasalioNext({ host: stored.host, key: 'tsl_sk_cli', release: 'r1', silent: true })({ distDir: uploaded });
-      expect(await left(uploaded)).toEqual(['0b1c2d3e4f5a6b7c.js.map', 'page.js', 'polyfills-42372ed130431b0a.js']);
+      expect(await left(uploaded)).toEqual(['page.js', 'polyfills-42372ed130431b0a.js']);
     } finally {
       await refused.close();
       await stored.close();

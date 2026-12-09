@@ -1,11 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 
-import { upload, type StoredMap, type UploadSummary } from '../commands/upload.js';
+import { upload, type UploadSummary } from '../commands/upload.js';
 import { deriveDebugId, existingDebugId, inject } from '../debug-id.js';
-import { allFiles, discover } from '../discover.js';
+import { allFiles, discover, type Artifact } from '../discover.js';
 import { DEFAULT_HOST } from '../limits.js';
 import { invocation } from '../spawn.js';
 import { UploadError, type UploadOptions } from '../upload.js';
@@ -114,25 +113,37 @@ export function session(options: BundlerOptions, env: Record<string, string | un
   // takes this path and warns, instead of quietly deciding the user meant to skip it.
   const wantsUpload = options.uploadSourcemaps !== false;
   // Deletion is the second half of uploading, so switching the upload off switches it off too.
-  // A build with no key still deletes: the maps are the application's source sitting in a
-  // directory that is about to be served. A FAILED upload does not — see `failed` below.
+  // Every map goes, whatever came of the upload: the maps are the application's source sitting
+  // in a directory that is about to be served.
   const wantsDelete = options.deleteSourcemapsAfterUpload ?? wantsUpload;
   const strict = options.strict ?? truthy(env['TASALIO_STRICT']);
 
-  const seen = new Map<string, StoredMap[] | null>();
+  const seen = new Set<string>();
 
-  const failed = (outDir: string, failure: Error): void => {
-    seen.delete(outDir);
+  const cleanup = async (): Promise<void> => {
+    if (!wantsDelete) return;
 
+    let removed = 0;
+    let kept = 0;
+    for (const dir of seen) {
+      const result = await removeMaps(dir, warn, keepComments);
+      removed += result.removed;
+      kept += result.kept;
+    }
+
+    if (removed > 0) log(`removed ${removed} source map(s) from the build output`);
+    seen.clear();
+    if (strict && kept > 0) throw new Error(`${kept} source map(s) could not be deleted and would be published with the build.`);
+  };
+
+  /** Deletes the maps, then says what the failure costs or fails the build. */
+  const failed = async (failure: Error): Promise<void> => {
+    await cleanup();
     const message = /[.!?]$/.test(failure.message) ? failure.message : `${failure.message}.`;
     const hint = failure instanceof UploadError && failure.hint !== undefined ? ` ${failure.hint}` : '';
-    const kept = wantsDelete
-      ? ` The source maps were left in place in ${outDir}, and a deploy that publishes that directory publishes them.`
-      : '';
 
     if (options.errorHandler !== undefined) {
       options.errorHandler(failure);
-      if (kept !== '') warn(kept.trim());
 
       return;
     }
@@ -143,7 +154,7 @@ export function session(options: BundlerOptions, env: Record<string, string | un
 
     warn(`source-map upload failed: ${message}${hint}`);
     warn(
-      `The build carries on, and errors from this release keep their minified stack traces.${kept} ` +
+      'The build carries on, and errors from this release keep their minified stack traces. ' +
         'Set strict: true, or TASALIO_STRICT=1, to fail the build instead.',
     );
   };
@@ -166,11 +177,8 @@ export function session(options: BundlerOptions, env: Record<string, string | un
         for (const line of environmentWarnings(outDir, env)) warn(line);
       }
 
-      if (!wantsUpload) {
-        seen.set(outDir, null);
-
-        return;
-      }
+      seen.add(outDir);
+      if (!wantsUpload) return;
 
       if (key === '') {
         // Never fatal: a contributor running `pnpm build` on a laptop has no key and does not
@@ -181,7 +189,6 @@ export function session(options: BundlerOptions, env: Record<string, string | un
             ? 'TASALIO_CLI_KEY is not set: the source maps will be deleted from the build output and NOT uploaded, so this release cannot be symbolicated.'
             : 'TASALIO_CLI_KEY is not set: source maps were not uploaded, so this release cannot be symbolicated.',
         );
-        seen.set(outDir, null);
 
         return;
       }
@@ -225,30 +232,18 @@ export function session(options: BundlerOptions, env: Record<string, string | un
       } catch (error) {
         // Everything, not only what the server said: a map that is not JSON and a directory that
         // cannot be read throw from the same call, and cost the build exactly as much.
-        failed(outDir, error instanceof Error ? error : new Error(String(error)));
+        await failed(error instanceof Error ? error : new Error(String(error)));
 
         return;
       }
 
-      seen.set(outDir, summary.storedMaps.slice());
-      if (strict && summary.invalid > 0) throw new Error(`source-map upload failed: ${summary.invalid} source map(s) in ${outDir} could not be read.`);
-    },
-
-    async cleanup(): Promise<void> {
-      if (!wantsDelete) return;
-
-      let removed = 0;
-      let kept = 0;
-      for (const [dir, stored] of seen) {
-        const result = await removeMaps(dir, stored, warn, keepComments);
-        removed += result.removed;
-        kept += result.kept;
+      if (strict && summary.invalid > 0) {
+        await cleanup();
+        throw new Error(`source-map upload failed: ${summary.invalid} source map(s) in ${outDir} could not be read.`);
       }
-
-      if (removed > 0) log(`removed ${removed} source map(s) from the build output`);
-      seen.clear();
-      if (strict && kept > 0) throw new Error(`${kept} source map(s) could not be deleted and would be published with the build.`);
     },
+
+    cleanup,
   };
 }
 
@@ -281,14 +276,17 @@ function shaping(
   return Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined));
 }
 
+/**
+ * Deletes every source map under `dir`, or only the maps of `files`, and the comments that point at
+ * them: uploaded, already stored, duplicate, empty or left over from a failed upload alike.
+ */
 export async function removeMaps(
   dir: string,
-  stored: readonly StoredMap[] | null,
   warn: (line: string) => void,
   keepComments = false,
-  every = false,
+  files?: readonly Artifact[],
 ): Promise<{ removed: number; kept: number }> {
-  const { artifacts } = await discover(dir).catch(() => ({ artifacts: [] }));
+  const artifacts = files ?? (await discover(dir).catch(() => ({ artifacts: [] }))).artifacts;
   let kept = 0;
   // A map left behind is the app's source on a public server, so every one is named.
   const remove = async (path: string): Promise<boolean> => {
@@ -304,39 +302,20 @@ export async function removeMaps(
       return false;
     }
   };
-  const hashes = new Map<string, string>();
-  for (const entry of stored ?? []) hashes.set(entry.map, entry.sha256);
 
   let removed = 0;
-
-  for (const artifact of artifacts) {
-    if (artifact.map === null) continue;
-    if (stored !== null && !hashes.has(artifact.map)) continue;
-
-    const expected = hashes.get(artifact.map);
-    if (expected !== undefined) {
-      const actual = await readFile(artifact.map).then((raw) => sha256(raw)).catch(() => null);
-      if (actual === null) continue;
-      if (actual !== expected) {
-        warn(`${artifact.map} changed after it was uploaded; leaving it in place.`);
-        continue;
-      }
-    }
-
-    if (!(await remove(artifact.map))) continue;
+  const tried = new Set<string>();
+  const drop = async (map: string, chunk: string): Promise<void> => {
+    if (tried.has(map)) return;
+    tried.add(map);
+    if (!(await remove(map))) return;
     removed += 1;
-    if (!keepComments) await unpoint(artifact.file, warn);
-  }
+    if (!keepComments) await unpoint(chunk, warn);
+  };
 
-  // CSS maps are never uploaded — the server symbolicates JavaScript — but a build that emitted
-  // them publishes the stylesheets' sources just as plainly, and `sourcemap: true` emits both.
-  // They are not artifacts, so they need their own sweep rather than a filter over the ones above.
-  // With `every`, so does a map no chunk names, like the one Next writes for its nomodule polyfills.
-  for (const file of await allFiles(dir).catch(() => [])) {
-    if (!file.endsWith(every ? '.map' : '.css.map') || !(await remove(file))) continue;
-    removed += 1;
-    if (!keepComments) await unpoint(file.slice(0, -'.map'.length), warn);
-  }
+  for (const artifact of artifacts) if (artifact.map !== null) await drop(artifact.map, artifact.file);
+  // Maps no chunk names (one two chunks share, CSS maps, Next's nomodule polyfills) go too.
+  if (files === undefined) for (const file of await allFiles(dir).catch(() => [])) if (file.endsWith('.map')) await drop(file, file.slice(0, -'.map'.length));
 
   return { removed, kept };
 }
@@ -362,10 +341,6 @@ async function unpoint(file: string, warn: (line: string) => void): Promise<void
   } catch (error) {
     warn(`could not remove the sourceMappingURL comment from ${file}: ${error instanceof Error ? error.message : String(error)}`);
   }
-}
-
-function sha256(value: Buffer | string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 export { injectIntoMap, mapDebugId } from '../debug-id.js';
