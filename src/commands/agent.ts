@@ -22,6 +22,7 @@ import {
 import { load, save, type Session } from '../agent/store.js';
 import { CliError } from '../errors.js';
 import type { Out } from '../out.js';
+import { invocation } from '../spawn.js';
 
 export interface Context {
   readonly out: Out;
@@ -51,15 +52,15 @@ export function mcpUrl(flags: ReadonlyMap<string, string | boolean>, env: NodeJS
   return env.TASALIO_MCP_URL || DEFAULT_MCP_URL;
 }
 
+/** How each platform opens an address. On Windows not `cmd /c start`: cmd.exe cuts the address at its first `&`. */
+export function browserCommand(url: string, platform: NodeJS.Platform = process.platform): string[] {
+  return platform === 'darwin' ? ['open', url] : platform === 'win32' ? ['rundll32', 'url.dll,FileProtocolHandler', url] : ['xdg-open', url];
+}
+
 function openBrowser(url: string): void {
-  const [command, args] =
-    process.platform === 'darwin'
-      ? ['open', [url]]
-      : process.platform === 'win32'
-        ? ['cmd', ['/c', 'start', '""', url]]
-        : ['xdg-open', [url]];
   try {
-    spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+    const [file, args, verbatim] = invocation(browserCommand(url));
+    spawn(file, args, { stdio: 'ignore', detached: true, ...verbatim }).on('error', () => {}).unref();
   } catch {
     // The URL is printed either way.
   }
@@ -360,10 +361,10 @@ async function authStatus(ctx: Context): Promise<number> {
 }
 
 const DESTINATIONS: Record<string, (name: string, value: string, ctx: Context) => Promise<string>> = {
-  gh: (name, value) => pipe('gh', ['secret', 'set', name], value),
-  vercel: (name, value, ctx) => pipe('vercel', ['env', 'add', name, text(ctx, 'environment') ?? 'production'], value),
-  netlify: (name, value) => pipe('netlify', ['env:set', name, value, '--secret'], ''),
-  fly: (name, value) => pipe('fly', ['secrets', 'import'], `${name}=${value}\n`),
+  gh: (name, value, ctx) => pipe(['gh', 'secret', 'set', name], value, ctx),
+  vercel: (name, value, ctx) => pipe(['vercel', 'env', 'add', name, text(ctx, 'environment') ?? 'production'], value, ctx),
+  netlify: (name, value, ctx) => pipe(['netlify', 'env:set', name, value, '--secret'], '', ctx),
+  fly: (name, value, ctx) => pipe(['fly', 'secrets', 'import'], `${name}=${value}\n`, ctx),
   'env-file': async (name, value, ctx) => {
     const path = text(ctx, 'file') ?? '.env';
     const existing = await readFile(path, 'utf8').catch(() => '');
@@ -376,14 +377,17 @@ const DESTINATIONS: Record<string, (name: string, value: string, ctx: Context) =
   },
 };
 
-function pipe(command: string, args: string[], input: string): Promise<string> {
+function pipe(run: string[], input: string, ctx: Context): Promise<string> {
+  const command = run[0]!;
+  const [file, args, verbatim] = invocation(run, ctx.env.PATH ?? '');
+
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['pipe', 'ignore', 'pipe'] });
+    const child = spawn(file, args, { stdio: ['pipe', 'ignore', 'pipe'], env: ctx.env, ...verbatim });
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
     child.on('error', (error) => reject(new CliError(`Could not run ${command}: ${error.message}`, 'failed', `Install the ${command} CLI and sign in to it first.`)));
     child.on('close', (code) =>
-      code === 0 ? resolve(command) : reject(new CliError(`${command} ${args[0]} failed (exit ${code}): ${stderr.trim().split('\n').at(-1) ?? ''}`)),
+      code === 0 ? resolve(command) : reject(new CliError(`${command} ${run[1]} failed (exit ${code}): ${stderr.trim().split('\n').at(-1) ?? ''}`)),
     );
     child.stdin.end(input);
   });

@@ -7,6 +7,7 @@ import { upload, type StoredMap, type UploadSummary } from '../commands/upload.j
 import { deriveDebugId, existingDebugId, inject } from '../debug-id.js';
 import { allFiles, discover } from '../discover.js';
 import { DEFAULT_HOST } from '../limits.js';
+import { invocation } from '../spawn.js';
 import { UploadError, type UploadOptions } from '../upload.js';
 
 export interface BundlerOptions {
@@ -402,7 +403,8 @@ export function releaseSource(env: Record<string, string | undefined> = process.
   }
 
   try {
-    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).toString().trim();
+    const [file, args, verbatim] = invocation(['git', 'rev-parse', 'HEAD']);
+    const sha = execFileSync(file, args, { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, ...verbatim }).toString().trim();
 
     return { release: sha, source: sha === '' ? null : 'git' };
   } catch {

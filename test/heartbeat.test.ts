@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { run } from '../src/cli.js';
 import { cronRun } from '../src/heartbeat.js';
 import { output } from '../src/out.js';
-import { installAgents, invocation } from '../src/commands/install.js';
+import { installAgents } from '../src/commands/install.js';
+import { calls, fakeCommand } from './fake-command.js';
 
 describe('cron run', () => {
   let server: Server;
@@ -68,6 +69,14 @@ describe('cron run', () => {
     expect(pings[1]!.path).toBe('/v1/check-ins/tok/fail');
   });
 
+  it('starts a script by its path, with every argument whole', async () => {
+    const bin = await mkdtemp(join(tmpdir(), 'tasalio-bin-'));
+    await fakeCommand(bin, 'job', join(bin, 'calls.log'));
+
+    expect((await cronRun('tok', [join(bin, 'job'), 'nightly', 'a b', 'x&y="z"'], { host })).exitCode).toBe(0);
+    expect(await calls(join(bin, 'calls.log'))).toEqual([['job', 'nightly', 'a b', 'x&y="z"']]);
+  });
+
   it('keeps the job running when the heartbeat host is down, and keeps its exit code', async () => {
     const warnings: string[] = [];
     const result = await cronRun('tok', ['node', '-e', 'process.exit(0)'], { host: 'http://127.0.0.1:1', warn: (l) => warnings.push(l) });
@@ -85,23 +94,11 @@ describe('cron run', () => {
 });
 
 describe('agent install', () => {
-  /** A stand-in agent on PATH that logs its arguments as JSON: a shell script, or on Windows the `.cmd` shim npm writes. */
-  async function fakeAgent(bin: string, name: string, log: string): Promise<void> {
-    const script = join(bin, `${name}.mjs`);
-    await writeFile(script, `import { appendFileSync } from 'node:fs';\nappendFileSync(${JSON.stringify(log)}, JSON.stringify(['${name}', ...process.argv.slice(2)]) + '\\n');\n`);
-    if (process.platform === 'win32') {
-      await writeFile(join(bin, `${name}.cmd`), `@ECHO off\r\n"${process.execPath}" "%~dp0${name}.mjs" %*\r\n`);
-    } else {
-      await writeFile(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
-      await chmod(join(bin, name), 0o755);
-    }
-  }
-
   it('runs each detected agent\'s own command and edits the config files of the rest', async () => {
     const home = await mkdtemp(join(tmpdir(), 'tasalio-home-'));
     const bin = await mkdtemp(join(tmpdir(), 'tasalio-bin-'));
     const log = join(bin, 'calls.log');
-    for (const name of ['claude', 'code']) await fakeAgent(bin, name, log);
+    for (const name of ['claude', 'code']) await fakeCommand(bin, name, log);
     const { mkdir } = await import('node:fs/promises');
     await mkdir(join(home, '.cursor'));
     await writeFile(join(home, '.cursor', 'mcp.json'), '{"mcpServers":{"other":{"url":"https://x"}}}');
@@ -117,7 +114,7 @@ describe('agent install', () => {
 
     expect(lines.map((line) => JSON.parse(line))).toMatchObject([{ id: 'claude-code', error: null }, { id: 'cursor', error: null }, { id: 'vscode', error: null }]);
     expect(code).toBe(0);
-    expect((await readFile(log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))).toEqual([
+    expect(await calls(log)).toEqual([
       ['claude', 'plugin', 'marketplace', 'add', 'tasalio/agent'],
       ['claude', 'plugin', 'install', 'tasalio@tasalio'],
       ['code', '--add-mcp', JSON.stringify({ name: 'tasalio', type: 'http', url })],
@@ -125,20 +122,6 @@ describe('agent install', () => {
     expect(JSON.parse(await readFile(join(home, '.cursor', 'mcp.json'), 'utf8'))).toEqual({
       mcpServers: { other: { url: 'https://x' }, tasalio: { url } },
     });
-  });
-
-  it('on Windows runs a .cmd shim through cmd.exe, quoted for it and for the shim, and an .exe as it is', async () => {
-    const bin = await mkdtemp(join(tmpdir(), 'tasalio-bin-'));
-    await writeFile(join(bin, 'code.cmd'), '');
-    await writeFile(join(bin, 'claude.exe'), '');
-
-    expect(invocation(['code', '--add-mcp', '{"url":"https://x/mcp?a=1&b=2"}'], bin, 'win32')).toEqual([
-      process.env['ComSpec'] ?? 'cmd.exe',
-      ['/d', '/s', '/c', `"${join(bin, 'code.cmd')} ^^^"--add-mcp^^^" ^^^"{\\^^^"url\\^^^":\\^^^"https://x/mcp^^^?a=1^^^&b=2\\^^^"}^^^""`],
-      { windowsVerbatimArguments: true },
-    ]);
-    expect(invocation(['claude', 'plugin', 'install', 'tasalio@tasalio'], bin, 'win32')).toEqual([join(bin, 'claude.exe'), ['plugin', 'install', 'tasalio@tasalio'], {}]);
-    expect(invocation(['codex', 'plugin'], bin, 'win32')).toEqual(['codex', ['plugin'], {}]);
   });
 
   it('changes nothing with --dry-run', async () => {
