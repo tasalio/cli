@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AGENTS_MD_BEGIN, AGENTS_MD_END, runAgent as runWith, toolArguments, upsertBlock } from '../src/commands/agent.js';
 import { output } from '../src/out.js';
 import { load, save } from '../src/agent/store.js';
+import { calls, fakeCommand } from './fake-command.js';
 
 type Io = { log: (line: string) => void; fail: (line: string) => void; env: NodeJS.ProcessEnv; interactive?: boolean } & Record<string, unknown>;
 
@@ -275,6 +276,21 @@ describe('agent commands', () => {
     expect(await run('keys', ['keys', 'create', 'cli'], [['to', 'env-file'], ['file', file]])).toBe(0);
     expect(await readFile(file, 'utf8')).toBe('OTHER=1\nTASALIO_CLI_KEY=tsl_sk_cli_secret\n');
     expect([...out, ...err].join('\n')).not.toContain('tsl_sk_cli_secret');
+  });
+
+  it('hands a new key to the Vercel and Netlify CLIs on PATH', async () => {
+    await login();
+    const log = join(dir, 'calls.log');
+    for (const name of ['vercel', 'netlify']) await fakeCommand(dir, name, log);
+    const create = (flags: [string, string][]) =>
+      runAgent('keys', ['keys', 'create', 'cli'], new Map([['mcp', server.mcp], ...flags]), { ...io(), env: { ...process.env, PATH: dir } });
+
+    expect(await create([['to', 'vercel'], ['environment', 'preview']])).toBe(0);
+    expect(await create([['to', 'netlify']])).toBe(0);
+    expect(await calls(log)).toEqual([
+      ['vercel', 'env', 'add', 'TASALIO_CLI_KEY', 'preview'],
+      ['netlify', 'env:set', 'TASALIO_CLI_KEY', 'tsl_sk_cli_secret', '--secret'],
+    ]);
   });
 
   it('says where a key may go when --to is missing', async () => {

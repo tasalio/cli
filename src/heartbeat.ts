@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 import { reason, send } from './http.js';
 import { DEFAULT_HOST } from './limits.js';
+import { invocation } from './spawn.js';
 
 export type Signal = 'start' | 'ok' | 'fail' | number;
 
@@ -75,9 +76,10 @@ export async function cronRun(token: string, command: readonly string[], options
     if (tail.length > TAIL_BYTES) tail = tail.subarray(tail.length - TAIL_BYTES);
   };
 
-  const [file, ...args] = command;
+  const file = command[0]!;
+  const [found, args, verbatim] = invocation(command);
   const outcome = await new Promise<{ code: number | null; signal?: NodeJS.Signals | null; error?: Error }>((resolve) => {
-    const child = spawn(file!, args, { stdio: ['inherit', 'pipe', 'pipe'] });
+    const child = spawn(found, args, { stdio: ['inherit', 'pipe', 'pipe'], ...verbatim });
     // A CI cancel or `docker stop` reaches the job too, and the run is still reported.
     const forward = (signal: NodeJS.Signals): void => void child.kill(signal);
     for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, forward);
