@@ -37,7 +37,7 @@ describe('precedence', () => {
   it('reads only the cli key, and says so when given a public one', () => {
     expect(from([], { TASALIO_CLI_KEY: 'tsl_sk_a', TASALIO_KEY: 'tsl_pk_b' }).key).toBe('tsl_sk_a');
     expect(from([], { TASALIO_KEY: 'tsl_sk_b' }).key).toBe('');
-    expect(from(['--key', 'tsl_pk_b']).warnings.join('\n')).toContain('"cli" scope');
+    expect(from(['--key', 'tsl_pk_b']).warnings.join('\n')).toContain('needs a CLI key');
   });
 });
 
