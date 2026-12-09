@@ -129,7 +129,7 @@ Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
 |---|---|
 | `login [--wait]` | Sign in. In a terminal it opens the browser. Elsewhere it prints a link and a code and exits 3; `login --wait` finishes once a person approves. It also makes a CLI key for this machine. |
 | `logout`, `whoami`, `auth status` | Sign out, see what the sign-in reaches, check sign-in state offline. |
-| `keys create [cli\|otlp\|write] --to gh\|vercel\|netlify\|fly\|env-file` | Make a CLI, secret or public key and put it straight into that secret store. The key is never printed. |
+| `keys create [cli\|otlp\|write] --to gh\|vercel\|netlify\|fly\|env-file` | Make a CLI key (`cli`, the default), a secret key (`otlp`) or a public key (`write`) and put it straight into that secret store, as `TASALIO_CLI_KEY` or `TASALIO_KEY`. The key is never printed. |
 | `init`, `agent install [id …]` | Find Claude Code, Codex, Cursor, VS Code, Copilot CLI, Windsurf and Antigravity, and add Tasalio to each. `--dry-run` shows the steps. |
 | `tools`, `call <tool> k=v`, `status`, `changes`, `sql "<q>"`, `agents-md --write` | Tasalio for agents that cannot use MCP. |
 | `sourcemaps upload <dir> [--delete-after] [--soft]` | Stamp, then upload. With `--delete-after` the maps are removed only after they are stored. `--bundle <file> --bundle-sourcemap <map>` uploads one React Native bundle's map instead. |
