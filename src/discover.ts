@@ -14,8 +14,8 @@ export interface Discovery {
   readonly warnings: string[];
 }
 
-// Entry names, matched against a single directory name. `.next/cache` used to be in here and
-// could never match anything, because a directory entry is never a path.
+// Entry names, matched against a single directory name. A path such as `.next/cache` would never
+// match anything here, because a directory entry is never a path.
 const SKIP_DIRECTORIES = new Set(['node_modules', '.git', 'coverage', 'cache']);
 
 export const DEFAULT_EXTENSIONS = ['js', 'cjs', 'mjs'];

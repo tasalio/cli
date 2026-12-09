@@ -170,7 +170,7 @@ async function run(
   }
 
   // Loud, but not fatal. Losing one chunk's symbolication is a bad afternoon; losing the whole
-  // build's because one chunk was large is a bad week, and that is what throwing here used to do.
+  // build's because one chunk was large is a bad week, and that is what throwing here would do.
   for (const entry of oversized) {
     warn(`WARNING: ${entry.name} is ${mb(entry.bytes)}, over the ${mb(MAX_READ_BYTES)} a map may be — skipped.`);
   }
@@ -178,9 +178,9 @@ async function run(
   const base = { skipped, injected, oversized: oversized.length, empty: blank, duplicates, invalid, warnings };
 
   if (indexed.length === 0) {
-    // The single most common way this package does nothing useful, and it used to say nothing at
-    // all: a bundler with source maps switched off produces a directory full of chunks and not
-    // one map, which looks from here exactly like a directory with nothing in it.
+    // The single most common way this package does nothing useful, so it is said out loud: a
+    // bundler with source maps switched off produces a directory full of chunks and not one map,
+    // which looks from here exactly like a directory with nothing in it.
     if (skipped > 0) {
       warn(
         `WARNING: found ${skipped} JavaScript file(s) under ${root} and no source maps. ` +
