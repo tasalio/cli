@@ -276,7 +276,7 @@ describe('when the upload fails', () => {
       await server.close();
     }
 
-    expect(warnings.join('\n')).toContain('The write key was rejected.');
+    expect(warnings.join('\n')).toContain('The key was rejected.');
     expect(warnings.join('\n')).toContain('TASALIO_CLI_KEY');
     expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
   });

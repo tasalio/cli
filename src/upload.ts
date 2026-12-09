@@ -386,7 +386,7 @@ function describe(status: number, payload: Record<string, unknown>, raw: string)
     case 'missing_api_key':
     case 'invalid_api_key':
       return new UploadError(
-        'The write key was rejected.',
+        'The key was rejected.',
         status,
         code,
         'Check --key, or the TASALIO_CLI_KEY environment variable.',
