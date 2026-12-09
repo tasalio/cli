@@ -50,7 +50,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('a plugin build against a misbehaving ingest', () => {
   for (const [name, fault] of [...Object.entries(FAULTS), ['down', null] as const]) {
-    it(`finishes, keeps the maps and warns once when ingest is ${name}`, async () => {
+    it(`finishes, removes the maps and warns once when ingest is ${name}`, async () => {
       const warnings: string[] = [];
       vi.spyOn(console, 'warn').mockImplementation((line: string) => void warnings.push(line));
       vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -67,7 +67,7 @@ describe('a plugin build against a misbehaving ingest', () => {
       }
 
       expect(Date.now() - began).toBeLessThan(6_000);
-      expect((await readdir(dir)).sort()).toEqual(['app.js', 'app.js.map']);
+      expect(await readdir(dir)).toEqual(['app.js']);
       // A 413 for a single map is that map skipped by name; everything else is one failure warning.
       expect(warnings.filter((w) => w.includes(name === '413' ? 'too large for this server' : 'source-map upload failed'))).toHaveLength(1);
       expect(warnings.join('\n')).not.toContain('tsl_sk_cli');

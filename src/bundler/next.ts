@@ -144,7 +144,7 @@ export function tasalioNext(options: NextOptions = {}): Hook {
       console.warn(`[tasalio] ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       if (options.ownMaps === true) {
-        const { removed, kept } = await removeMaps(client, null, (line) => console.warn(`[tasalio] ${line}`), sri, true);
+        const { removed, kept } = await removeMaps(client, (line) => console.warn(`[tasalio] ${line}`), sri);
         if (removed > 0 && options.silent !== true) console.log(`[tasalio] removed ${removed} source map(s) from the build output`);
         if (kept > 0 && options.strict === true) throw new Error(`${kept} source map(s) could not be deleted and would be published with the build.`);
       }

@@ -683,7 +683,6 @@ describe('one bad file in a build', () => {
 
         expect(seen.filter((c) => c.files.length === 1 && c.urls[0] !== '~/c3.js').map((c) => c.urls[0]).sort()).toEqual(['~/c0.js', '~/c1.js', '~/c2.js']);
         expect(summary).toMatchObject({ uploaded: 3, stored: 3, oversized: 1 });
-        expect(summary.storedMaps.map((m) => m.map).some((m) => m.endsWith('c3.js.map'))).toBe(false);
         expect(warnings.join('\n')).toContain('c3.js.map');
       },
     );

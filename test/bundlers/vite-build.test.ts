@@ -305,7 +305,7 @@ describe('a vite build while ingest is down', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it(
-    'finishes, with the maps still in the output and a warning',
+    'finishes, with the maps removed and a warning',
     async () => {
       const server = await down();
       const lines: string[] = [];
@@ -323,7 +323,7 @@ describe('a vite build while ingest is down', () => {
         await server.close();
       }
 
-      expect(built.maps.length).toBeGreaterThanOrEqual(2);
+      expect(built.maps).toEqual([]);
       expect(lines.join('\n')).toContain('source-map upload failed');
     },
     60_000,

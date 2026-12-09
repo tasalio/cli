@@ -163,7 +163,7 @@ describe('an rspack build while ingest is down', () => {
     return path;
   };
 
-  it('finishes, with the maps still in the output and a warning', async () => {
+  it('finishes, with the maps removed and a warning', async () => {
     const server = await down();
     const warnings: string[] = [];
     vi.spyOn(console, 'warn').mockImplementation((line: string) => void warnings.push(line));
@@ -175,7 +175,7 @@ describe('an rspack build while ingest is down', () => {
       await server.close();
     }
 
-    expect((await readdir(path)).sort()).toEqual(['main.js', 'main.js.map']);
+    expect(await readdir(path)).toEqual(['main.js']);
     expect(warnings.join('\n')).toContain('source-map upload failed');
   });
 

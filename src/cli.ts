@@ -8,7 +8,7 @@ import { deploy, testError } from './commands/ingest.js';
 import { inject } from './commands/inject.js';
 import { installAgents } from './commands/install.js';
 import { resolvePosition } from './commands/resolve.js';
-import { check, upload } from './commands/upload.js';
+import { check, upload, type UploadSummary } from './commands/upload.js';
 import { resolve, type Resolved } from './config.js';
 import type { Artifact } from './discover.js';
 import { loadDotEnv } from './env.js';
@@ -48,7 +48,7 @@ Agents
 
 Source maps
   sourcemaps upload <dir>   Stamp debug ids into the chunks, then send the maps.
-                            --delete-after removes the maps once they are stored.
+                            --delete-after then removes every map, whatever came of it.
   sourcemaps upload --bundle <file> --bundle-sourcemap <map>
                             One React Native bundle (JavaScript or Hermes) and its map.
   sourcemaps inject <dir>   Only the stamping.
@@ -451,42 +451,48 @@ async function runUpload(directory: string, config: Resolved, key: string, ctx: 
   if (config.debug) out.warn(`[debug] host ${config.host}, release ${release}, key ${key.slice(0, 7)}…redacted`);
   out.say(`${config.dryRun ? 'Checking' : 'Uploading'} source maps in ${directory}…`);
 
-  const summary = await upload(
-    directory,
-    {
-      host: config.host,
-      key,
-      release,
-      ...optional('dist', config.dist || undefined),
-      urlPrefix: config.urlPrefix,
-      dryRun: config.dryRun,
-      inject: config.inject,
-      rewriteSources: config.rewriteSources,
-      root: directory,
-      ignore: config.ignore,
-      ...(config.extensions === undefined ? {} : { extensions: config.extensions }),
-      ...(config.concurrency === undefined ? {} : { concurrency: config.concurrency }),
-      ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
-      ...(config.maxRetries === undefined ? {} : { maxRetries: config.maxRetries }),
-      ...(config.deadlineMs === undefined ? {} : { deadlineMs: config.deadlineMs }),
-      ...(Object.keys(config.headers).length === 0 ? {} : { headers: config.headers }),
-      ...(config.debug ? { debug: (line: string) => out.warn(`[debug] ${line}`) } : {}),
-      ...(files === undefined ? {} : { files }),
-    },
-    out.say,
-    out.warn,
-  );
+  // The maps go whatever came of the upload, and a failed upload still exits by its cause.
+  const deleting = ctx.flags.get('delete-after') === true && !config.dryRun;
+  let deleted = 0;
+  let summary: UploadSummary;
+  try {
+    summary = await upload(
+      directory,
+      {
+        host: config.host,
+        key,
+        release,
+        ...optional('dist', config.dist || undefined),
+        urlPrefix: config.urlPrefix,
+        dryRun: config.dryRun,
+        inject: config.inject,
+        rewriteSources: config.rewriteSources,
+        root: directory,
+        ignore: config.ignore,
+        ...(config.extensions === undefined ? {} : { extensions: config.extensions }),
+        ...(config.concurrency === undefined ? {} : { concurrency: config.concurrency }),
+        ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
+        ...(config.maxRetries === undefined ? {} : { maxRetries: config.maxRetries }),
+        ...(config.deadlineMs === undefined ? {} : { deadlineMs: config.deadlineMs }),
+        ...(Object.keys(config.headers).length === 0 ? {} : { headers: config.headers }),
+        ...(config.debug ? { debug: (line: string) => out.warn(`[debug] ${line}`) } : {}),
+        ...(files === undefined ? {} : { files }),
+      },
+      out.say,
+      out.warn,
+    );
+  } finally {
+    // A React Native bundle may be Hermes bytecode, which is never rewritten.
+    if (deleting) deleted = (await removeMaps(directory, (line) => out.warn(`WARNING: ${line}`), files !== undefined, files)).removed;
+    if (deleted > 0) out.say(`Removed ${deleted} source map(s) from ${directory}.`);
+  }
 
   if (summary.uploaded + summary.alreadyStored + summary.oversized === 0 && !config.dryRun) {
     throw new CliError('No source maps found.', 'failed', 'Run your bundler with source maps on first.');
   }
 
-  let deleted = 0;
-  if (ctx.flags.get('delete-after') === true && !config.dryRun) deleted = (await removeMaps(directory, summary.storedMaps, (line) => out.warn(`WARNING: ${line}`))).removed;
-
-  const { storedMaps, limits: _limits, ...counts } = summary;
+  const { limits: _limits, ...counts } = summary;
   out.emit({ type: 'sourcemaps.upload', release, ...counts, deleted, dryRun: config.dryRun });
-  if (deleted > 0) out.say(`Removed ${deleted} source map(s) from ${directory}.`);
 
   const problems = summary.warnings.length + summary.oversized + summary.uninjected + summary.skipped + summary.duplicates;
 

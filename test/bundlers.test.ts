@@ -227,7 +227,7 @@ describe('a build while ingest is down', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it(
-    'finishes under rollup, with the maps still in the output and a warning',
+    'finishes under rollup, with the maps removed and a warning',
     async () => {
       const root = await project();
       const server = await down();
@@ -246,7 +246,7 @@ describe('a build while ingest is down', () => {
         await server.close();
       }
 
-      expect(Object.keys(await maps(join(root, 'dist')))).toEqual(['main.js.map']);
+      expect(Object.keys(await maps(join(root, 'dist')))).toEqual([]);
       expect(warnings.join('\n')).toContain('source-map upload failed');
     },
     60_000,
@@ -277,7 +277,7 @@ describe('a build while ingest is down', () => {
   );
 
   it(
-    'finishes under esbuild, with the maps still in the output and a warning',
+    'finishes under esbuild, with the maps removed and a warning',
     async () => {
       const root = await project();
       const server = await down();
@@ -300,7 +300,7 @@ describe('a build while ingest is down', () => {
         await server.close();
       }
 
-      expect(Object.keys(await maps(join(root, 'dist')))).toEqual(['main.js.map']);
+      expect(Object.keys(await maps(join(root, 'dist')))).toEqual([]);
       expect(warnings.join('\n')).toContain('source-map upload failed');
     },
     60_000,
