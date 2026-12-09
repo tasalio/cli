@@ -71,6 +71,7 @@ function capture(): void {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   warnings.length = 0;
   logs.length = 0;
 });
@@ -589,6 +590,94 @@ describe('the Next.js post-compile hook', () => {
     expect(await readdir(join(distDir, 'static', 'chunks'))).toEqual(['page.js']);
   });
 
+  /** What `next build` leaves with browser maps on: a chunk and its map, a stylesheet's map, and the nomodule polyfills' map, which no chunk names. */
+  const ownBuild = async (): Promise<string> => {
+    const distDir = await nextBuild('x();\n//# sourceMappingURL=page.js.map\n');
+    await writeFile(join(distDir, 'static', 'chunks', 'polyfills-42372ed130431b0a.js'), 'p();\n');
+    await writeFile(join(distDir, 'static', 'chunks', '0b1c2d3e4f5a6b7c.js.map'), MAP);
+    await writeFile(join(distDir, 'static', 'chunks', 'app.css.map'), MAP);
+
+    return distDir;
+  };
+  const left = async (distDir: string): Promise<string[]> => (await readdir(join(distDir, 'static', 'chunks'))).sort();
+
+  it('deletes every map the wrapper turned on once they are stored, the one no chunk names too', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const distDir = await ownBuild();
+    const server = await ingest();
+    capture();
+
+    try {
+      await tasalioNext({ host: server.host, key: 'tsl_sk_cli', release: 'r1', ownMaps: true })({ distDir });
+    } finally {
+      await server.close();
+    }
+
+    expect(server.requests).toBe(1);
+    expect(await left(distDir)).toEqual(['page.js', 'polyfills-42372ed130431b0a.js']);
+    expect(await readFile(join(distDir, 'static', 'chunks', 'page.js'), 'utf8')).not.toContain('sourceMappingURL');
+    expect(logs.join('\n')).toContain('removed 3 source map(s) from the build output');
+  });
+
+  it('deletes them when the key is refused, when the host is down, with no key, and when switched off', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const refused = await ingest(401, 'invalid_api_key');
+    capture();
+
+    try {
+      for (const options of [
+        { host: refused.host, key: 'tsl_sk_revoked' },
+        { host: 'http://127.0.0.1:1', key: 'tsl_sk_cli', maxRetries: 0 },
+        { key: '' },
+        { key: 'tsl_sk_cli', disable: true },
+      ]) {
+        const distDir = await ownBuild();
+        await tasalioNext({ release: 'r1', silent: true, ownMaps: true, ...options })({ distDir });
+
+        expect(await left(distDir)).toEqual(['page.js', 'polyfills-42372ed130431b0a.js']);
+      }
+    } finally {
+      await refused.close();
+    }
+
+    expect(warnings.join('\n')).toContain('The key was rejected.');
+    expect(warnings.join('\n')).not.toContain('left in place');
+  });
+
+  it('deletes them before a strict build fails on the upload', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const distDir = await ownBuild();
+    capture();
+
+    await expect(tasalioNext({ host: 'http://127.0.0.1:1', key: 'tsl_sk_cli', release: 'r1', maxRetries: 0, strict: true, silent: true, ownMaps: true })({ distDir })).rejects.toThrow('source-map upload failed');
+    expect(await left(distDir)).toEqual(['page.js', 'polyfills-42372ed130431b0a.js']);
+  });
+
+  it('keeps the maps of an app that serves them itself when the upload fails, and the ones it did not store', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const refused = await ingest(401, 'invalid_api_key');
+    const stored = await ingest();
+    const all = ['0b1c2d3e4f5a6b7c.js.map', 'app.css.map', 'page.js', 'page.js.map', 'polyfills-42372ed130431b0a.js'];
+    capture();
+
+    try {
+      const failed = await ownBuild();
+      await tasalioNext({ host: refused.host, key: 'tsl_sk_revoked', release: 'r1', silent: true })({ distDir: failed });
+      expect(await left(failed)).toEqual(all);
+
+      const kept = await ownBuild();
+      await tasalioNext({ host: stored.host, key: 'tsl_sk_cli', release: 'r1', silent: true, deleteSourcemapsAfterUpload: false })({ distDir: kept });
+      expect(await left(kept)).toEqual(all);
+
+      const uploaded = await ownBuild();
+      await tasalioNext({ host: stored.host, key: 'tsl_sk_cli', release: 'r1', silent: true })({ distDir: uploaded });
+      expect(await left(uploaded)).toEqual(['0b1c2d3e4f5a6b7c.js.map', 'page.js', 'polyfills-42372ed130431b0a.js']);
+    } finally {
+      await refused.close();
+      await stored.close();
+    }
+  });
+
   it('never fails the build from the hook unless strict', async () => {
     const { tasalioNext } = await import('../src/bundler/next.js');
     capture();
@@ -598,8 +687,77 @@ describe('the Next.js post-compile hook', () => {
 });
 
 describe('withTasalio', () => {
-  it('turns browser maps on, adds the webpack stamper, and runs the user\'s hook before its own', async () => {
+  /** Stands in the directory `next build` runs from, with that Next installed. */
+  const app = async (next?: string): Promise<void> => {
+    const { mkdir } = await import('node:fs/promises');
+    const dir = await mkdtemp(join(tmpdir(), 'tasalio-app-'));
+    if (next !== undefined) {
+      await mkdir(join(dir, 'node_modules', 'next'), { recursive: true });
+      await writeFile(join(dir, 'node_modules', 'next', 'package.json'), JSON.stringify({ name: 'next', version: next }));
+    }
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+  };
+
+  it('leaves the config of a Next without the post-compile hook as it is, and says so once', async () => {
     const { withTasalio } = await import('../src/bundler/next.js');
+    capture();
+
+    for (const version of ['15.3.9', '14.2.35', undefined]) {
+      await app(version);
+      for (const config of [{ reactStrictMode: true }, { productionBrowserSourceMaps: true, compiler: { removeConsole: true } }]) {
+        expect(withTasalio(config)).toBe(config);
+      }
+    }
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('which Next.js has from 15.4, and this is Next.js 15.3.9. Upgrade Next.js');
+  });
+
+  it('turns browser maps on from Next 15.4, as its own to delete, and Turbopack\'s ids from 16', async () => {
+    const { withTasalio } = await import('../src/bundler/next.js');
+    capture();
+
+    for (const [version, turbopack] of [['15.4.0', undefined], ['15.5.0-canary.3', undefined], ['16.5.0', { debugIds: true }]] as const) {
+      await app(version);
+      const config = withTasalio({}, { key: '', silent: true }) as Record<string, any>;
+
+      expect(config['productionBrowserSourceMaps']).toBe(true);
+      expect(config['turbopack']).toEqual(turbopack);
+
+      const distDir = await mkdtemp(join(tmpdir(), 'tasalio-next-'));
+      const { mkdir } = await import('node:fs/promises');
+      await mkdir(join(distDir, 'static'), { recursive: true });
+      await writeFile(join(distDir, 'static', 'orphan.js.map'), MAP);
+      await config['compiler'].runAfterProductionCompile({ distDir });
+      expect(await readdir(join(distDir, 'static'))).toEqual([]);
+    }
+    expect(warnings.join('\n')).not.toContain('left next.config as it is');
+  });
+
+  it('leaves alone the maps of an app that turned them on, or that asked to keep them', async () => {
+    const { withTasalio } = await import('../src/bundler/next.js');
+    await app('16.5.0');
+    capture();
+
+    for (const [config, options] of [
+      [{ productionBrowserSourceMaps: true }, {}],
+      [{}, { deleteSourcemapsAfterUpload: false }],
+    ] as const) {
+      const wrapped = withTasalio(config, { key: '', silent: true, ...options }) as Record<string, any>;
+      const distDir = await mkdtemp(join(tmpdir(), 'tasalio-next-'));
+      const { mkdir } = await import('node:fs/promises');
+      await mkdir(join(distDir, 'static'), { recursive: true });
+      await writeFile(join(distDir, 'static', 'page.js'), 'x();\n//# sourceMappingURL=page.js.map\n');
+      await writeFile(join(distDir, 'static', 'page.js.map'), MAP);
+
+      expect(wrapped['productionBrowserSourceMaps']).toBe(true);
+      await wrapped['compiler'].runAfterProductionCompile({ distDir });
+      expect(await readdir(join(distDir, 'static'))).toEqual(['page.js', 'page.js.map']);
+    }
+  });
+
+  it('adds the webpack stamper, and runs the user\'s hook before its own', async () => {
+    const { withTasalio } = await import('../src/bundler/next.js');
+    await app('16.5.0');
     const order: string[] = [];
     const config = withTasalio(
       { basePath: '/app', compiler: { runAfterProductionCompile: () => void order.push('user') }, webpack: (c: { plugins?: unknown[] }) => ({ ...c, user: true }) },
@@ -617,11 +775,14 @@ describe('withTasalio', () => {
     expect(order).toEqual(['user']);
   });
 
-  it('keeps maps the app turned on itself, and wraps a config function', async () => {
+  it('keeps maps the app turned off, wraps a config function, and changes nothing when switched off', async () => {
     const { withTasalio } = await import('../src/bundler/next.js');
+    await app('16.5.0');
     const config = (await (withTasalio(async () => ({ productionBrowserSourceMaps: false })) as () => Promise<Record<string, unknown>>)());
 
     expect(config['productionBrowserSourceMaps']).toBe(false);
     expect(withTasalio({ a: 1 }, { disable: true })).toEqual({ a: 1 });
+    vi.stubEnv('TASALIO_DISABLE', '1');
+    expect(withTasalio({ a: 1 })).toEqual({ a: 1 });
   });
 });

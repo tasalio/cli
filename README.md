@@ -76,7 +76,7 @@ const { withTasalio } = require('@tasalio/cli/next');
 module.exports = withTasalio({ /* your config */ });
 ```
 
-It turns on `productionBrowserSourceMaps` (and deletes those maps after upload, unless you had turned them on yourself), sets `turbopack.debugIds` on Next 16 so Turbopack stamps its own ids, adds the webpack plugin to `next build --webpack`, and uploads from `compiler.runAfterProductionCompile` after your own hook. It never edits a chunk that already has an id, and with `experimental.sri` it edits no chunk at all. Server maps are uploaded and kept. Next 16's Turbopack ids are registered in `globalThis._debugIds`.
+It turns on `productionBrowserSourceMaps`, sets `turbopack.debugIds` on Next 16 so Turbopack stamps its own ids, adds the webpack plugin to `next build --webpack`, and uploads from `compiler.runAfterProductionCompile` after your own hook. Next has that hook from 15.4; on an older Next `withTasalio` says so and leaves the config as it is. The maps it turned on are made for the upload and nothing else: every one is deleted once the upload was tried, whether they were stored, the key was rejected or the network failed, so none is served. Maps you turned on yourself, or keep with `deleteSourcemapsAfterUpload: false`, are left in place. It never edits a chunk that already has an id, and with `experimental.sri` it edits no chunk at all. Server maps are uploaded and kept. Next 16's Turbopack ids are registered in `globalThis._debugIds`.
 
 ### React Native and Expo
 
@@ -162,7 +162,7 @@ Measured with `node bench/bench.mjs` on an Apple M-series laptop, Node 24:
 ## Support and stability
 
 - Node versions in upstream support from 22 on; CI runs 22, 24 and 26 on Linux and Windows.
-- Bundlers: Vite 5 and later, Rollup 3 and later, webpack 5, rspack 1, esbuild 0.19 and later, Next.js 15 and 16, Metro 0.80 and later. CI builds real projects with the current major of each, plus Vite 7 and 8.
+- Bundlers: Vite 5 and later, Rollup 3 and later, webpack 5, rspack 1, esbuild 0.19 and later, Next.js 15.4 and later, Metro 0.80 and later. CI builds real projects with Vite 7 and 8, Rollup 4, webpack 5, rspack 1 and esbuild 0.28.
 - Semver. The public surface is the `tasalio` command and its flags, exit codes and `--json` output, the plugin options above, and the exports of each entry point. Before 1.0 a minor may change it, listed in the [release notes](https://github.com/tasalio/cli/releases). From 1.0 a removal comes only in a major, after one minor of deprecation warnings.
 
 ## CI
