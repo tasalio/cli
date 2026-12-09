@@ -163,7 +163,7 @@ Measured with `node bench/bench.mjs` on an Apple M-series laptop, Node 24:
 
 - Node versions in upstream support from 22 on; CI runs 22, 24 and 26 on Linux and Windows.
 - Bundlers: Vite 5 and later, Rollup 3 and later, webpack 5, rspack 1, esbuild 0.19 and later, Next.js 15 and 16, Metro 0.80 and later. CI builds real projects with the current major of each, plus Vite 7 and 8.
-- Semver. The public surface is the `tasalio` command and its flags, exit codes and `--json` output, the plugin options above, and the exports of each entry point. Before 1.0 a minor may change it, listed in the changelog. From 1.0 a removal comes only in a major, after one minor of deprecation warnings.
+- Semver. The public surface is the `tasalio` command and its flags, exit codes and `--json` output, the plugin options above, and the exports of each entry point. Before 1.0 a minor may change it, listed in the [release notes](https://github.com/tasalio/cli/releases). From 1.0 a removal comes only in a major, after one minor of deprecation warnings.
 
 ## CI
 
