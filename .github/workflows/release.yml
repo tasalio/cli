@@ -1,0 +1,30 @@
+name: Release
+# A published GitHub release tagged v<version> publishes @tasalio/cli to npm with trusted publishing:
+# no token, provenance attached. The npm environment needs a reviewer's approval.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: test "v$(node -p 'require("./package.json").version')" = "$TAG"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck && pnpm test
+      - run: pnpm publish --no-git-checks --tag ${{ github.event.release.prerelease && 'next' || 'latest' }}
