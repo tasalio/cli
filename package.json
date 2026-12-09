@@ -173,7 +173,6 @@
   },
   "packageManager": "pnpm@12.3.4",
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "access": "public"
   }
 }
