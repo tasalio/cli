@@ -469,7 +469,7 @@ describe('an oversized map', () => {
 describe('rejections are actionable', () => {
   const dir = () => fixture({ 'a.js': 'const a=1;', 'a.js.map': '{"version":3,"sources":["a.ts"],"mappings":"AAAA"}' });
 
-  it('explains that upload needs the cli scope, not a write key', async () => {
+  it('explains that upload needs a CLI key, not a public or secret one', async () => {
     await withServer(
       () => ({ status: 403, body: { error: 'cli_scope_required' } }),
       async (host) => {
@@ -478,7 +478,7 @@ describe('rejections are actionable', () => {
         ).rejects.toMatchObject({
           code: 'cli_scope_required',
           // The distinction that saves an afternoon: the key is fine, the scope is not.
-          hint: expect.stringContaining('write and otlp keys cannot'),
+          hint: expect.stringContaining('public and secret keys cannot'),
         });
       },
     );

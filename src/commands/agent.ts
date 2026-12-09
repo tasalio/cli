@@ -115,7 +115,7 @@ function describe(tool: Tool): string {
 
 /** The `NAME=value` line `create_api_key` and `get_project_keys` print. */
 export function keyLine(text: string, name?: string): { name: string; value: string } | null {
-  const pattern = name === undefined ? /^(TASALIO_(?:CLI_|OTLP_)?KEY)=(\S+)$/m : new RegExp(`^(${name})=(\\S+)$`, 'm');
+  const pattern = name === undefined ? /^(TASALIO_(?:CLI_)?KEY)=(\S+)$/m : new RegExp(`^(${name})=(\\S+)$`, 'm');
   const found = pattern.exec(text);
 
   return found === null ? null : { name: found[1]!, value: found[2]! };
@@ -393,9 +393,11 @@ function pipe(run: string[], input: string, ctx: Context): Promise<string> {
   });
 }
 
+const KEY_NAMES: Record<string, string> = { cli: 'CLI', otlp: 'secret', write: 'public' };
+
 async function createKey(ctx: Context, scope: string): Promise<number> {
   const to = text(ctx, 'to');
-  if (!['cli', 'otlp', 'write'].includes(scope)) throw new CliError(`Scope "${scope}" is not one of cli, otlp, write.`, 'usage');
+  if (KEY_NAMES[scope] === undefined) throw new CliError(`Scope "${scope}" is not one of cli, otlp, write.`, 'usage');
   if (to === undefined || DESTINATIONS[to] === undefined) {
     throw new CliError(`Say where the key goes: --to ${Object.keys(DESTINATIONS).join('|')}. It is never printed.`, 'usage');
   }
@@ -408,7 +410,7 @@ async function createKey(ctx: Context, scope: string): Promise<number> {
   const where = await DESTINATIONS[to]!(text(ctx, 'name') ?? key.name, key.value, ctx);
   const id = /\(id (\d+)\)/.exec(result.text)?.[1] ?? null;
   ctx.out.emit({ type: 'key', scope, id, name: text(ctx, 'name') ?? key.name, to, where });
-  ctx.out.say(`Created a ${scope} key${id === null ? '' : ` (id ${id})`} and stored it as ${text(ctx, 'name') ?? key.name} in ${where}. It was not printed.`);
+  ctx.out.say(`Created a ${KEY_NAMES[scope]} key${id === null ? '' : ` (id ${id})`} and stored it as ${text(ctx, 'name') ?? key.name} in ${where}. It was not printed.`);
 
   return 0;
 }

@@ -73,7 +73,7 @@ export function resolve(sources: Sources): Resolved {
   const key = text('key', 'TASALIO_CLI_KEY');
   if (key.startsWith('tsl_pk_')) {
     warnings.push(
-      'That looks like a public write key. Source-map upload needs the "cli" scope; set $TASALIO_CLI_KEY to a key that has it.',
+      'That looks like a public key. Source-map upload needs a CLI key (scope "cli"); set $TASALIO_CLI_KEY to one.',
     );
   }
 

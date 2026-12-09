@@ -49,7 +49,7 @@ npm i -D @tasalio/cli      # or run it once: npx @tasalio/cli <command>
 
 ## Source maps from your bundler
 
-Each plugin stamps a debug id into every chunk and its map, uploads the maps when the build ends, then deletes them from the output. It reads `TASALIO_CLI_KEY` (a key with the `cli` scope) and the release from `TASALIO_RELEASE` or the CI commit. Turn on source maps in the bundler; `hidden` maps are best. A failed upload warns and never fails the build unless you pass `strict: true`. Watch, dev-server and `NODE_ENV=development` builds are stamped but never uploaded.
+Each plugin stamps a debug id into every chunk and its map, uploads the maps when the build ends, then deletes them from the output. It reads `TASALIO_CLI_KEY` (the CLI key, scope `cli`) and the release from `TASALIO_RELEASE` or the CI commit. Turn on source maps in the bundler; `hidden` maps are best. A failed upload warns and never fails the build unless you pass `strict: true`. Watch, dev-server and `NODE_ENV=development` builds are stamped but never uploaded.
 
 ```js
 // vite.config.js
@@ -67,6 +67,8 @@ module.exports = { devtool: 'hidden-source-map', plugins: [new TasalioWebpackPlu
 import { tasalioEsbuild } from '@tasalio/cli/esbuild';
 await esbuild.build({ sourcemap: true, metafile: true, plugins: [tasalioEsbuild()] });
 ```
+
+The Vite plugin also gives the bundle `import.meta.env.TASALIO_KEY`, `TASALIO_HOST`, `TASALIO_ENVIRONMENT` and `TASALIO_RELEASE`, read from the environment and the `.env` files (the release as the upload uses it), so `init({ key: import.meta.env.TASALIO_KEY, release: import.meta.env.TASALIO_RELEASE })` needs no `VITE_` copies. `TASALIO_CLI_KEY` is never among them.
 
 ### Next.js
 
@@ -99,7 +101,7 @@ Hermes bytecode keeps the id in its strings, so the composed Hermes map is filed
 
 | Option | Default | |
 |---|---|---|
-| `key` | `TASALIO_CLI_KEY` | A key with the `cli` scope. |
+| `key` | `TASALIO_CLI_KEY` | The CLI key (scope `cli`). |
 | `host` | `TASALIO_HOST`, else `https://in.tasalio.com` | |
 | `release` | `TASALIO_RELEASE`, the CI commit, then `git rev-parse HEAD` | Must match what the SDK reports. |
 | `dist` | none | |
@@ -125,9 +127,9 @@ Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
 
 | | |
 |---|---|
-| `login [--wait]` | Sign in. In a terminal it opens the browser. Elsewhere it prints a link and a code and exits 3; `login --wait` finishes once a person approves. It also makes a `cli` key for this machine. |
+| `login [--wait]` | Sign in. In a terminal it opens the browser. Elsewhere it prints a link and a code and exits 3; `login --wait` finishes once a person approves. It also makes a CLI key for this machine. |
 | `logout`, `whoami`, `auth status` | Sign out, see what the sign-in reaches, check sign-in state offline. |
-| `keys create [cli\|otlp\|write] --to gh\|vercel\|netlify\|fly\|env-file` | Make a key and put it straight into that secret store. The key is never printed. |
+| `keys create [cli\|otlp\|write] --to gh\|vercel\|netlify\|fly\|env-file` | Make a CLI, secret or public key and put it straight into that secret store. The key is never printed. |
 | `init`, `agent install [id …]` | Find Claude Code, Codex, Cursor, VS Code, Copilot CLI, Windsurf and Antigravity, and add Tasalio to each. `--dry-run` shows the steps. |
 | `tools`, `call <tool> k=v`, `status`, `changes`, `sql "<q>"`, `agents-md --write` | Tasalio for agents that cannot use MCP. |
 | `sourcemaps upload <dir> [--delete-after] [--soft]` | Stamp, then upload. With `--delete-after` the maps are removed only after they are stored. `--bundle <file> --bundle-sourcemap <map>` uploads one React Native bundle's map instead. |

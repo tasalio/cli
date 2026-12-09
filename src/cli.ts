@@ -67,8 +67,8 @@ Releases, deploys, heartbeats
 
 Options
   --json              NDJSON on stdout, one object per result; nothing else goes there.
-  --key <key>         A key with the "cli" scope. Defaults to $TASALIO_CLI_KEY, then the key
-                      "login" made. test-error takes a write key ($TASALIO_KEY).
+  --key <key>         The CLI key (scope "cli"). Defaults to $TASALIO_CLI_KEY, then the key
+                      "login" made. test-error takes the public key ($TASALIO_KEY).
   --host <url>        Ingest. Defaults to $TASALIO_HOST or ${DEFAULT_HOST}.
   --mcp <url>         Defaults to $TASALIO_MCP_URL or https://mcp.tasalio.com/mcp.
   --project <handle>  Which project, when the sign-in covers several.

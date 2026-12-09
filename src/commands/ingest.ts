@@ -74,7 +74,7 @@ export async function testError(target: Target, ctx: Context, environment: strin
   if (key === '') {
     const keys = await (await client(ctx)).call('get_project_keys', projectArg(ctx));
     key = keyLine(keys.text, 'TASALIO_KEY')?.value ?? '';
-    if (key === '') throw new CliError('No write key to send with.', 'auth', 'Pass --key or set TASALIO_KEY.');
+    if (key === '') throw new CliError('No public key to send with.', 'auth', 'Pass --key or set TASALIO_KEY.');
   }
 
   const marker = `tasalio-test-${randomUUID().slice(0, 8)}`;
