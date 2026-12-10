@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+### Behaviour
+
+- New: `tasalio monitors list` and `tasalio monitors apply <file>` keep a project's monitors in a JSON file, by handle, with the CLI key. `apply` prints what it would create and update, field by field, and the monitors the file does not name; it changes nothing without `--yes`, and deletes those others only with `--prune`. A field the file leaves out keeps its value. Header values may come from `${NAME}` in the environment and are never printed.
+- New: `tasalio maintenance start --title <title> --for <duration> | --ends <time>` opens a maintenance window and prints its id; `--starts`, `--body`, `--monitor <handle>` and `--no-notify` as the API takes them. `tasalio maintenance end <id>` ends it.
+- New: `tasalio symbols upload <dir or files>` sends the `.symbols` files of a Dart or Flutter build, gzipped, 4 a request within the limits `/v1/sourcemaps/check` reports, and prints each file's build id and whether it was stored or already there.
+- A field the server refuses shows its name and the server's message, and a `429` from these calls, `deploys new` and `test-error` is waited out as `Retry-After` says.
+- `test-error` sends `sent_at`, as every request to `/v1/errors` does from spec 1.5.0.
+- `TASALIO_HEARTBEATS=all` no longer turns `tasalio heartbeat` off: the handle it is given is checked in, and in development nothing is sent unless `TASALIO_HEARTBEATS=true`.
+- The release is read from `KAMAL_VERSION` after `SOURCE_VERSION`, and a `TASALIO_RELEASE` or platform variable left as `$NAME` or `${NAME}` by a template is skipped, as spec section 23 says.
+
 ## 0.6.0
 
 Implements SDK spec 1.5.0.

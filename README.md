@@ -141,6 +141,8 @@ Builds already stamped with a `_sentryDebugIds` registry keep their ids.
 | `cron run <token> -- <cmd …>` | The same by a heartbeat's 32-hex token, with no key: a start ping, then the exit code with the output. |
 | `cron ping <token> start\|ok\|fail\|<code>` | Send one ping. |
 | `test-error` | Send a tagged error and wait until it shows up as an issue. |
+| `monitors list`, `monitors apply <file> [--yes] [--prune]` | Keep the project's monitors in a file, by handle. See [Monitors and maintenance](#monitors-and-maintenance). |
+| `maintenance start --title <t> --for 30m`, `maintenance end <id>` | Open a maintenance window around a deploy, and end it. |
 | `doctor [--dir dist] [--json]` | Check the host, the key, the sign-in and a build. |
 
 `--json` turns every command into NDJSON on stdout, one object with a `type` per result, errors included. Narration goes nowhere and warnings go to stderr.
@@ -161,9 +163,40 @@ The job starts at once and never waits for Tasalio. Its output is filtered befor
 | `--env <environment>` | Which environment's state the run moves. `TASALIO_ENVIRONMENT`, else `production`. |
 | `--release <name>`, `--rid <run id>`, `--key <secret key>` | The release shown on the run (as `tasalio release` prints it), your own run id, and the key in place of `TASALIO_KEY`. |
 
-Without those flags the heartbeat has to exist already: a handle Tasalio does not know answers 404, and nothing more is sent for that run. A config the server cannot apply is a warning, and the check-in still counts. A check-in that meets a network error, a timeout, a 408 or a 5xx is tried 3 times, 1 s then 2 s apart, within 10 s in all. Once the job is over, what is still to be sent gets 2 s in all, so a Tasalio outage never holds the exit longer than that. Nothing is sent when the environment is `development`, `dev`, `local`, `test` or `testing`, unless `TASALIO_HEARTBEATS=true`. With `--json` the job's stdout goes to stderr and stdout carries one `{"type":"heartbeat","runId":…,"exitCode":…}`.
+Without those flags the heartbeat has to exist already: a handle Tasalio does not know answers 404, and nothing more is sent for that run. A config the server cannot apply is a warning, and the check-in still counts. A check-in that meets a network error, a timeout, a 408 or a 5xx is tried 3 times, 1 s then 2 s apart, within 10 s in all. Once the job is over, what is still to be sent gets 2 s in all, so a Tasalio outage never holds the exit longer than that. Nothing is sent when the environment is `development`, `dev`, `local`, `test` or `testing`, unless `TASALIO_HEARTBEATS=true`; `TASALIO_HEARTBEATS=all` is for SDK scheduler hooks and changes nothing here, since the CLI checks in only the handle it is given. With `--json` the job's stdout goes to stderr and stdout carries one `{"type":"heartbeat","runId":…,"exitCode":…}`.
 
 A value of 32 lowercase hex characters in place of the handle is a heartbeat's token, pinged as `cron run` does.
+
+### Monitors and maintenance
+
+Both take the CLI key (`TASALIO_CLI_KEY`) and act on its project; what they make is recorded as made by the CLI.
+
+```json
+{
+  "monitors": {
+    "api": { "target": "https://api.example.com/health", "intervalSeconds": 60,
+             "headers": [{ "name": "Authorization", "value": "Bearer ${PROBE_TOKEN}" }] },
+    "nightly-sync": { "kind": "heartbeat", "schedule": "0 3 * * *", "timezone": "Europe/Paris", "graceMinutes": 10 }
+  }
+}
+```
+
+`tasalio monitors apply tasalio.monitors.json` compares the file with the project and prints, per handle, `create`, `update` with each field's old and new value, `unchanged`, or `not in file` for a monitor the file does not name. It changes nothing until you add `--yes`. The fields are the ones `GET /v1/monitors` lists (`kind`, `name`, `target`, `method`, `headers`, `body`, `expectStatus`, `keyword`, `keywordAbsent`, `intervalSeconds`, `timeoutSeconds`, `schedule`, `timezone`, `graceMinutes`, `maxRuntimeMinutes`, `paused`, `public`, `publicName`, `publicGroup`, `publicPosition`); a misspelt one is refused by the server.
+
+- **A field the file leaves out keeps the value it has.** Removing a line from the file changes nothing; to reset a field, set it to its default (`"keyword": ""`). So a file can name only the fields you care about.
+- **`--prune`** deletes, with `--yes`, the monitors the file does not name. Without it they are listed and kept.
+- **Header values** may hold `${NAME}`, filled from the environment when the file is sent. They are never printed, and the server never returns them, so a monitor that declares header values is sent again on every `--yes`. A name that is not set stops `--yes` before anything is sent.
+- A monitor the server refuses stops the run with its handle, the field and the server's message, and exits 1. The CLI key may make 60 calls a minute; a `429` is waited out as its `Retry-After` says.
+
+`monitors list` prints each monitor's handle, kind and target or schedule; with `--json`, one object per monitor in the shape the file takes.
+
+```sh
+id=$(npx @tasalio/cli maintenance start --title "Database upgrade" --for 30m --monitor api --no-notify)
+./migrate.sh
+npx @tasalio/cli maintenance end "$id"
+```
+
+`maintenance start` takes `--title` and either `--for` (`90s`, `30m`, `2h`, `1h30m`) or `--ends` (ISO 8601), and optionally `--starts` for a later window, `--body` for the first status-page update, `--monitor <handle>` once per monitor whose failures should not alert, and `--no-notify` to leave the status page's subscribers unmailed. It prints the window's id, or with `--json` the window. A refused window exits 1 with the field and the server's message. A window also ends by itself at its end time.
 
 ## Exit codes
 
