@@ -6,7 +6,7 @@ import { connect as tlsConnect } from 'node:tls';
 import { VERSION } from './version.js';
 
 export interface RequestOptions {
-  readonly method: 'GET' | 'POST';
+  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE';
   readonly url: string;
   readonly key?: string;
   readonly body?: Buffer | string;

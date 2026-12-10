@@ -9,6 +9,7 @@ import { inject } from './commands/inject.js';
 import { installAgents } from './commands/install.js';
 import { resolvePosition } from './commands/resolve.js';
 import { uploadSymbols } from './commands/symbols.js';
+import { applyMonitors, endMaintenance, listMonitors, startMaintenance } from './commands/uptime.js';
 import { check, upload, type UploadSummary } from './commands/upload.js';
 import { resolve, type Resolved } from './config.js';
 import type { Artifact } from './discover.js';
@@ -74,6 +75,18 @@ Releases, deploys, heartbeats
                         The same by a heartbeat's token, with no key.
   cron ping <token> start|ok|fail|<code> [--rid id]
   test-error            Send a tagged error and wait until it shows up.
+
+Monitors and maintenance (the CLI key)
+  monitors list         The project's monitors by handle.
+  monitors apply <file> Make the monitors what a JSON file declares, {"monitors": {"<handle>": {…}}}.
+                        Prints what it would create, update and leave, and changes nothing without
+                        --yes. A field the file leaves out keeps its value. --prune deletes the
+                        monitors the file does not name. Header values may hold \${NAME}, read
+                        from the environment and never printed.
+  maintenance start --title <title> --for <30m|2h|1h30m> | --ends <ISO 8601 time>
+                        Open a window and print its id. --starts <time> for a later one, --body,
+                        --monitor <handle> (repeat it), --no-notify.
+  maintenance end <id>  End a window now.
   doctor [--dir <dir>]  Check the host, the upload key, the sign-in and a build.
 
 Options
@@ -106,18 +119,18 @@ export interface Args {
   readonly rest: string[];
 }
 
-const REPEATABLE = new Set(['ignore', 'header']);
+const REPEATABLE = new Set(['ignore', 'header', 'monitor']);
 
 const BOOLEAN_FLAGS = new Set([
   'json', 'dry-run', 'no-inject', 'no-rewrite-sources', 'strict', 'no-strict', 'soft', 'quiet', 'debug', 'help', 'h',
-  'version', 'v', 'wait', 'device', 'no-browser', 'delete-after',
+  'version', 'v', 'wait', 'device', 'no-browser', 'delete-after', 'no-notify', 'yes', 'prune',
 ]);
 
 const VALUE_FLAGS = new Set([
   'key', 'release', 'dist', 'host', 'url-prefix', 'ignore', 'ext', 'concurrency', 'timeout', 'retries', 'deadline',
   'header', 'dotenv-file', 'dir', 'line', 'column', 'project', 'mcp', 'args', 'last', 'write', 'env', 'url', 'name',
   'started-at', 'finished-at', 'to', 'file', 'label', 'rid', 'body', 'bundle', 'bundle-sourcemap', 'schedule', 'interval',
-  'timezone', 'grace',
+  'timezone', 'grace', 'title', 'starts', 'ends', 'for', 'monitor',
 ]);
 
 export function parse(argv: readonly string[]): Args {
@@ -267,7 +280,35 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
   const config = resolve({ flags, repeated, env, ...(dotenv === null ? {} : { dotenv: dotenv.values }) });
   if (config.usage.length > 0) throw new CliError(config.usage.join('\n'), 'usage');
   const key = config.key || (await storedCliKey(ctx));
-  const target = { host: config.host, key, env };
+  const target = { host: config.host, key, env, ...(ctx.sleep === undefined ? {} : { sleep: ctx.sleep }) };
+
+  if (command === 'maintenance') {
+    failOn(config);
+    if (action === 'end') return endMaintenance(target, positional[2], out);
+    if (action !== 'start') throw new CliError('Try: tasalio maintenance start --title <title> --for 30m, or tasalio maintenance end <id>', 'usage');
+
+    return startMaintenance(
+      target,
+      {
+        title: text(flags, 'title'),
+        body: text(flags, 'body'),
+        starts: text(flags, 'starts'),
+        ends: text(flags, 'ends'),
+        for: text(flags, 'for'),
+        monitors: repeated.get('monitor') ?? [],
+        notify: flags.get('no-notify') !== true,
+      },
+      out,
+    );
+  }
+
+  if (command === 'monitors') {
+    failOn(config);
+    if (action === 'list') return listMonitors(target, out);
+    if (action !== 'apply') throw new CliError('Try: tasalio monitors list, or tasalio monitors apply <file> [--yes] [--prune]', 'usage');
+
+    return applyMonitors(target, positional[2], { yes: flags.get('yes') === true, prune: flags.get('prune') === true }, out);
+  }
 
   if (command === 'deploys') {
     if (action !== 'new') throw new CliError('Try: tasalio deploys new --env production', 'usage');

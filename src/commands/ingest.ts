@@ -1,50 +1,62 @@
 import { randomUUID } from 'node:crypto';
 
 import { CliError, kindOfStatus } from '../errors.js';
-import { reason, send } from '../http.js';
+import { backoffMs, reason, send, type RequestOptions } from '../http.js';
 import type { Out } from '../out.js';
 import { VERSION } from '../version.js';
 import { client, keyLine, type Context } from './agent.js';
 
 export const DEPLOYS_PATH = '/v1/deploys';
 
-interface Target {
+export interface Target {
   readonly host: string;
   readonly key: string;
   readonly env: Record<string, string | undefined>;
+  readonly sleep?: (ms: number) => Promise<void>;
 }
 
-async function post(target: Target, path: string, body: unknown): Promise<Record<string, unknown>> {
-  let reply;
-  try {
-    reply = await send({
-      method: 'POST',
-      url: `${target.host}${path}`,
-      key: target.key,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      timeoutMs: 10_000,
-      env: target.env,
-    });
-  } catch (error) {
-    throw new CliError(`Could not reach ${target.host}: ${reason(error)}`, 'network');
-  }
+const ATTEMPTS = 3;
 
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = JSON.parse(reply.text) as Record<string, unknown>;
-  } catch {
-    // A proxy or error page answered.
-  }
-  if (reply.status >= 200 && reply.status < 300) return payload;
+/** One JSON call on a key. A 429 is waited out as its Retry-After says, twice at most. */
+export async function call(target: Target, method: RequestOptions['method'], path: string, body?: unknown): Promise<Record<string, unknown>> {
+  for (let attempt = 0; ; attempt += 1) {
+    let reply;
+    try {
+      reply = await send({
+        method,
+        url: `${target.host}${path}`,
+        key: target.key,
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        timeoutMs: 10_000,
+        env: target.env,
+      });
+    } catch (error) {
+      throw new CliError(`Could not reach ${target.host}: ${reason(error)}`, 'network');
+    }
 
-  const code = String(payload['error'] ?? '');
-  throw new CliError(
-    `${target.host}${path} answered ${reply.status}${code === '' ? '' : ` ${code}`}.`,
-    kindOfStatus(reply.status, code),
-    reply.status === 404 && path === DEPLOYS_PATH ? 'This server does not take deploy markers yet.' : undefined,
-  );
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(reply.text) as Record<string, unknown>;
+    } catch {
+      // A proxy or error page answered.
+    }
+    if (reply.status >= 200 && reply.status < 300) return payload;
+    if (reply.status === 429 && attempt < ATTEMPTS - 1) {
+      await (target.sleep ?? pause)(backoffMs(attempt, reply.header('retry-after')));
+      continue;
+    }
+
+    const code = String(payload['error'] ?? '');
+    const field = typeof payload['field'] === 'string' ? `${payload['field']}: ` : '';
+    throw new CliError(
+      typeof payload['message'] === 'string' ? `${field}${payload['message']}` : `${target.host}${path} answered ${reply.status}${code === '' ? '' : ` ${code}`}.`,
+      kindOfStatus(reply.status, code),
+      reply.status === 404 && path === DEPLOYS_PATH ? 'This server does not take deploy markers yet.' : undefined,
+    );
+  }
 }
+
+const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function deploy(
   target: Target,
@@ -62,7 +74,7 @@ export async function deploy(
     started_at: fields.startedAt ?? new Date().toISOString(),
     ...(fields.finishedAt === undefined ? {} : { finished_at: fields.finishedAt }),
   };
-  const answer = await post(target, DEPLOYS_PATH, body);
+  const answer = await call(target, 'POST', DEPLOYS_PATH, body);
   out.emit({ type: 'deploy', ...body, answer });
   out.say(`Deploy of ${fields.release} to ${fields.environment} recorded.`);
 
@@ -79,7 +91,7 @@ export async function testError(target: Target, ctx: Context, environment: strin
 
   const marker = `tasalio-test-${randomUUID().slice(0, 8)}`;
   const message = `This is a test error from the Tasalio CLI (${marker})`;
-  const answer = await post({ ...target, key }, '/v1/errors', {
+  const answer = await call({ ...target, key }, 'POST', '/v1/errors', {
     sent_at: new Date().toISOString(),
     errors: [
       {
@@ -109,7 +121,7 @@ export async function testError(target: Target, ctx: Context, environment: strin
 
   const mcp = await client(ctx);
   const deadline = Date.now() + Number(ctx.flags.get('timeout') ?? 60) * 1000;
-  const sleep = ctx.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = ctx.sleep ?? pause;
   ctx.out.say('Waiting for it to arrive…');
   for (;;) {
     const found = await mcp.call('list_issues', projectArg(ctx, { search: marker, status: 'open' }));
