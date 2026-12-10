@@ -31,7 +31,7 @@ export interface CheckInOptions {
   readonly environment?: string;
   readonly release?: string;
   readonly monitor?: MonitorConfig;
-  /** Defaults to TASALIO_HEARTBEATS, then off in development, dev, local, test and testing. */
+  /** Defaults to TASALIO_HEARTBEATS (`all` reads as unset), then off in development, dev, local, test and testing. */
   readonly heartbeats?: boolean;
   /** Ping `/v1/check-ins/<token>` whatever the value looks like, as `cron run` and `cron ping` do. */
   readonly token?: boolean;
@@ -102,7 +102,8 @@ async function deliver(handle: string, status: Signal, options: CheckInOptions):
 
     return true;
   };
-  const switched = env['TASALIO_HEARTBEATS']?.trim() ?? '';
+  // `all` is for scheduler hooks to check in unnamed jobs too; a handle given here is named either way.
+  const switched = env['TASALIO_HEARTBEATS']?.trim().toLowerCase().replace(/^all$/, '') ?? '';
 
   if (once.has(`${host} ${handle} gone`)) return false;
   if (!(options.heartbeats ?? (switched === '' ? !DEVELOPMENT.includes(environment) : truthy(switched)))) {

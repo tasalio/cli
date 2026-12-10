@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 
 import { upload, type UploadSummary } from '../commands/upload.js';
+import { unexpanded } from '../config.js';
 import { deriveDebugId, existingDebugId, inject } from '../debug-id.js';
 import { allFiles, discover, type Artifact } from '../discover.js';
 import { DEFAULT_HOST } from '../limits.js';
@@ -347,7 +348,7 @@ export { injectIntoMap, mapDebugId } from '../debug-id.js';
 
 // SPEC §23, in its order. FLY_IMAGE_REF is left out: it holds a slash, which the server refuses.
 // Laravel Forge, Cloud and Vapor's own come from the PHP SDK; a JavaScript build never runs there.
-const HOSTING = ['VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'RAILWAY_GIT_COMMIT_SHA', 'HEROKU_SLUG_COMMIT', 'HEROKU_BUILD_COMMIT', 'SOURCE_VERSION'];
+const HOSTING = ['VERCEL_GIT_COMMIT_SHA', 'CF_PAGES_COMMIT_SHA', 'RENDER_GIT_COMMIT', 'RAILWAY_GIT_COMMIT_SHA', 'HEROKU_SLUG_COMMIT', 'HEROKU_BUILD_COMMIT', 'SOURCE_VERSION', 'KAMAL_VERSION'];
 const CI = [
   'GITHUB_SHA', 'CI_MERGE_REQUEST_SOURCE_BRANCH_SHA', 'CI_COMMIT_SHA', 'BITBUCKET_COMMIT', 'CIRCLE_SHA1', 'BUILD_SOURCEVERSION',
   'CODEBUILD_RESOLVED_SOURCE_VERSION', 'AWS_COMMIT_ID', 'BUILDKITE_COMMIT', 'DRONE_COMMIT_SHA', 'SEMAPHORE_GIT_SHA', 'CIRRUS_CHANGE_IN_REPO',
@@ -359,11 +360,10 @@ export function detectRelease(env: Record<string, string | undefined> = process.
 }
 
 export function releaseSource(env: Record<string, string | undefined> = process.env): { release: string; source: string | null } {
-  // Empty, or an unexpanded template that left the variable's own name.
   const read = (name: string): string | null => {
     const value = env[name]?.trim() ?? '';
 
-    return value === '' || value === name ? null : value;
+    return value === '' || unexpanded(name, value) ? null : value;
   };
   for (const name of ['TASALIO_RELEASE', ...HOSTING]) {
     const value = read(name);

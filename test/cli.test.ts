@@ -103,6 +103,30 @@ describe('the command surface', () => {
     expect(out.lines).toHaveLength(1);
     expect(JSON.parse(out.lines[0]!)).toMatchObject({ type: 'error', error: 'auth', exit: 4, message: 'Missing a key.' });
   });
+
+  it('sends test-error with sent_at, the time the request was built', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const server: Server = createServer((request, response) => {
+      let raw = '';
+      request.on('data', (chunk) => (raw += chunk));
+      request.on('end', () => {
+        bodies.push(JSON.parse(raw) as Record<string, unknown>);
+        response.writeHead(202, { 'content-type': 'application/json' }).end('{"received":1}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const before = Date.now();
+    try {
+      const host = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      expect(await run(['test-error', '--host', host, '--key', 'tsl_pk_x'], () => {}, () => {}, { TASALIO_CREDENTIALS: CREDENTIALS })).toBe(0);
+    } finally {
+      server.close();
+    }
+
+    const sentAt = Date.parse(String(bodies[0]!['sent_at']));
+    expect(sentAt).toBeGreaterThanOrEqual(before);
+    expect(sentAt).toBeLessThanOrEqual(Date.now());
+  });
 });
 
 describe('what a failed upload costs', () => {

@@ -80,6 +80,7 @@ export async function testError(target: Target, ctx: Context, environment: strin
   const marker = `tasalio-test-${randomUUID().slice(0, 8)}`;
   const message = `This is a test error from the Tasalio CLI (${marker})`;
   const answer = await post({ ...target, key }, '/v1/errors', {
+    sent_at: new Date().toISOString(),
     errors: [
       {
         timestamp: new Date().toISOString(),

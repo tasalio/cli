@@ -262,6 +262,14 @@ describe('heartbeat', () => {
     expect(sent().map((body) => body['environment'])).toEqual(['development', 'development']);
   });
 
+  it('reads TASALIO_HEARTBEATS=all as on for the handle it names, and still off in development', async () => {
+    expect(await heartbeat(['nightly-sync', '--', 'node', '-e', ''], { TASALIO_KEY: KEY, TASALIO_HEARTBEATS: 'all' })).toBe(0);
+    expect(sent().map((body) => body['status'])).toEqual(['start', 'ok']);
+
+    await heartbeat(['nightly-sync', '--', 'node', '-e', ''], { TASALIO_KEY: KEY, TASALIO_ENVIRONMENT: 'development', TASALIO_HEARTBEATS: 'ALL' });
+    expect(sent()).toHaveLength(2);
+  });
+
   it('pings a 32-hex token on its own route, with no key', async () => {
     expect(await heartbeat([TOKEN, '--', 'node', '-e', 'console.log("done"); process.exit(3)'])).toBe(3);
 

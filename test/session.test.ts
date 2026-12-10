@@ -1,10 +1,12 @@
 import { createServer, type Server } from 'node:http';
 import { chmod, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { detectRelease, disabled, environmentWarnings, releaseSource, session } from '../src/bundler/core.js';
+import { resolve } from '../src/config.js';
 import { tasalio } from '../src/vite.js';
 import { tasalioRollup } from '../src/bundler/rollup.js';
 
@@ -496,6 +498,23 @@ describe('the release', () => {
       }),
     ).toBe('b'.repeat(40));
   });
+
+  const releaseCases = (JSON.parse(readFileSync(new URL('../spec/fixtures/release.json', import.meta.url), 'utf8')) as {
+    cases: { name: string; capability: string; env: Record<string, string>; options?: { release?: string }; release: string | null }[];
+  }).cases.filter((entry) => entry.capability === 'server');
+  for (const entry of releaseCases) {
+    it(entry.name, () => {
+      const here = process.cwd();
+      // The spec runs these outside a repository, so git has nothing to say.
+      process.chdir(tmpdir());
+      try {
+        const flags = new Map(entry.options?.release === undefined ? [] : [['release', entry.options.release]]);
+        expect(resolve({ flags, repeated: new Map(), env: entry.env }).release || releaseSource(entry.env).release).toBe(entry.release ?? '');
+      } finally {
+        process.chdir(here);
+      }
+    });
+  }
 
   it('reads SPEC 23\'s list in its order, skipping empty values and unexpanded names', () => {
     expect(releaseSource({ GITHUB_SHA: 'gh', HEROKU_BUILD_COMMIT: 'heroku' })).toEqual({ release: 'heroku', source: 'HEROKU_BUILD_COMMIT' });

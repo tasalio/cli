@@ -77,7 +77,8 @@ export function resolve(sources: Sources): Resolved {
     );
   }
 
-  const release = text('release', 'TASALIO_RELEASE');
+  const given = text('release', 'TASALIO_RELEASE');
+  const release = unexpanded('TASALIO_RELEASE', given) ? '' : given;
   nameable(release, 'release', errors);
 
   const dist = text('dist', 'TASALIO_DIST');
@@ -185,4 +186,9 @@ function split(value: string | undefined): string[] {
 
 export function truthy(value: string | undefined): boolean {
   return value !== undefined && ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
+}
+
+/** A variable a CI template left as it was: its own name, `$NAME` or `${NAME}` (SPEC section 23). */
+export function unexpanded(name: string, value: string): boolean {
+  return value === name || /^\$(?:\w+|\{\w+\})$/.test(value);
 }
