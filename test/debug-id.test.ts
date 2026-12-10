@@ -309,13 +309,13 @@ describe('a bundle with more than one sourceMappingURL', () => {
   });
 });
 
-describe('builds stamped by the Sentry tooling', () => {
+describe('builds already stamped with another debug id', () => {
   it('reads their debug id instead of stamping a second one', () => {
     const id = 'c0ffee00-1234-4abc-8def-0123456789ab';
-    const sentry = `!function(){var e=globalThis,n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${id}",e._sentryDebugIdIdentifier="sentry-dbid-${id}")}();\nx();`;
+    const stamped = `!function(){var e=globalThis,n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${id}",e._sentryDebugIdIdentifier="sentry-dbid-${id}")}();\nx();`;
 
-    expect(existingDebugId(sentry)).toBe(id);
-    expect(hasSnippet(sentry)).toBe(true);
+    expect(existingDebugId(stamped)).toBe(id);
+    expect(hasSnippet(stamped)).toBe(true);
   });
 });
 

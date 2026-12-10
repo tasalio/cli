@@ -1,0 +1,7 @@
+# Debug-id markers stamped by another vendor's bundler plugins, read so a build is not stamped twice.
+|sentry)
+sentry-dbid-
+# The setup prompt detects that SDK and offers the DSN switch, which only works for it.
+/sentry/i
+from Sentry to Tasalio: keep the Sentry SDK
+sentry/sentry-laravel

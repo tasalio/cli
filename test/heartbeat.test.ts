@@ -136,7 +136,7 @@ describe('agent install', () => {
 });
 
 describe('setup prompt', () => {
-  it('asks for the DSN swap where Sentry is already installed', async () => {
+  it('asks for the DSN swap where a compatible SDK is already installed', async () => {
     const { setupPrompt } = await import('../src/commands/install.js');
     const dir = await mkdtemp(join(tmpdir(), 'tasalio-app-'));
     expect(await setupPrompt(dir)).toContain('Set up Tasalio');

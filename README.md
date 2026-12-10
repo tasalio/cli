@@ -121,7 +121,7 @@ Hermes bytecode keeps the id in its strings, so the composed Hermes map is filed
 
 Uploads retry 408, 429, 500, 502, 503, 504 and dropped connections with backoff. A batch answered 413 is halved down to one map; a map that still does not fit, one that is not JSON, or one over 100 MB is skipped by name and the rest still go up.
 
-Builds already stamped by Sentry's tooling (`_sentryDebugIds`) keep their ids.
+Builds already stamped with a `_sentryDebugIds` registry keep their ids.
 
 ## Commands
 

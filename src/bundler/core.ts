@@ -165,7 +165,7 @@ export function session(options: BundlerOptions, env: Record<string, string | un
     async upload(outDir: string, watching = false): Promise<void> {
       if (outDir === '' || (!wantsUpload && !wantsDelete)) return;
       // A dev or watch build is never the one deployed, and under a dev server the files on disk
-      // are not the ones being served. Sentry skips here too.
+      // are not the ones being served.
       if (watching || env['NODE_ENV'] === 'development') {
         debug?.(`not uploading ${outDir}: ${watching ? 'a watch or dev-server build' : 'NODE_ENV is development'}`);
 
