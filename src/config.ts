@@ -183,6 +183,6 @@ function split(value: string | undefined): string[] {
     .filter((entry) => entry !== '');
 }
 
-function truthy(value: string | undefined): boolean {
+export function truthy(value: string | undefined): boolean {
   return value !== undefined && ['1', 'true', 'yes', 'on'].includes(value.trim().toLowerCase());
 }

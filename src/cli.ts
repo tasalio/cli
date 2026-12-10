@@ -13,7 +13,7 @@ import { resolve, type Resolved } from './config.js';
 import type { Artifact } from './discover.js';
 import { loadDotEnv } from './env.js';
 import { CliError, EXIT, kindOfStatus, type Kind } from './errors.js';
-import { checkIn, cronRun, type Signal } from './heartbeat.js';
+import { checkIn, cronRun, type CheckInOptions, type Signal } from './heartbeat.js';
 import { DEFAULT_HOST } from './limits.js';
 import { output, type Out } from './out.js';
 import { UploadError } from './upload.js';
@@ -59,8 +59,15 @@ Source maps
 Releases, deploys, heartbeats
   release               Print the release the SDK and uploads will use. No network.
   deploys new --env <environment> [--release r] [--url u] [--name n]
+  heartbeat <handle> -- <command …>
+                        Run a job as a heartbeat, by its handle and the secret key: start, then
+                        ok or fail with the duration, the exit code and the output tail. The
+                        exit code is the job's, whatever came of the check-ins.
+                        --schedule "<cron>" | --interval <seconds>, --timezone <IANA name>,
+                        --grace <minutes>, --name <name>: create the heartbeat, or update it.
+                        --env, --release, --rid. A 32-hex token works in place of the handle.
   cron run <token> -- <command …>
-                        Run a job as a heartbeat: start, then its exit code and output tail.
+                        The same by a heartbeat's token, with no key.
   cron ping <token> start|ok|fail|<code> [--rid id]
   test-error            Send a tagged error and wait until it shows up.
   doctor [--dir <dir>]  Check the host, the upload key, the sign-in and a build.
@@ -68,7 +75,8 @@ Releases, deploys, heartbeats
 Options
   --json              NDJSON on stdout, one object per result; nothing else goes there.
   --key <key>         The CLI key (scope "cli"). Defaults to $TASALIO_CLI_KEY, then the key
-                      "login" made. test-error takes the public key ($TASALIO_KEY).
+                      "login" made. test-error takes the public key and heartbeat the secret
+                      key (both $TASALIO_KEY).
   --host <url>        Ingest. Defaults to $TASALIO_HOST or ${DEFAULT_HOST}.
   --mcp <url>         Defaults to $TASALIO_MCP_URL or https://mcp.tasalio.com/mcp.
   --project <handle>  Which project, when the sign-in covers several.
@@ -104,7 +112,8 @@ const BOOLEAN_FLAGS = new Set([
 const VALUE_FLAGS = new Set([
   'key', 'release', 'dist', 'host', 'url-prefix', 'ignore', 'ext', 'concurrency', 'timeout', 'retries', 'deadline',
   'header', 'dotenv-file', 'dir', 'line', 'column', 'project', 'mcp', 'args', 'last', 'write', 'env', 'url', 'name',
-  'started-at', 'finished-at', 'to', 'file', 'label', 'rid', 'body', 'bundle', 'bundle-sourcemap',
+  'started-at', 'finished-at', 'to', 'file', 'label', 'rid', 'body', 'bundle', 'bundle-sourcemap', 'schedule', 'interval',
+  'timezone', 'grace',
 ]);
 
 export function parse(argv: readonly string[]): Args {
@@ -244,6 +253,7 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
   }
 
   if (command === 'cron') return cron(action, positional[2], positional[3], rest, ctx);
+  if (command === 'heartbeat') return heartbeat(action, rest, ctx);
 
   const dotenvPath = text(flags, 'dotenv-file');
   const dotenv = dotenvPath === undefined ? null : await loadDotEnv(dotenvPath);
@@ -324,27 +334,66 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
   }
 }
 
-function optional<K extends string>(name: K, value: string | undefined): Partial<Record<K, string>> {
-  return value === undefined ? {} : ({ [name]: value } as Record<K, string>);
+function optional<K extends string, V = string>(name: K, value: V | undefined): Partial<Record<K, V>> {
+  return value === undefined ? {} : ({ [name]: value } as Record<K, V>);
 }
 
 function failOn(config: Resolved): void {
   if (config.errors.length > 0) throw new CliError(config.errors.join('\n'), 'usage');
 }
 
-async function cron(action: string | undefined, token: string | undefined, word: string | undefined, rest: string[], ctx: Context): Promise<number> {
-  const { out, flags, env } = ctx;
-  if (token === undefined || token === '') throw new CliError('Give the heartbeat token: tasalio cron run <token> -- <command>', 'usage');
-  const options = {
+function checkInOptions({ out, flags, env }: Context): CheckInOptions {
+  return {
     host: (text(flags, 'host') ?? env.TASALIO_HOST ?? DEFAULT_HOST).replace(/\/+$/, ''),
     env,
     warn: (line: string) => out.warn(`WARNING: ${line}`),
+    toStderr: out.json,
     ...optional('runId', text(flags, 'rid')),
   };
+}
+
+async function heartbeat(handle: string | undefined, rest: string[], ctx: Context): Promise<number> {
+  const { out, flags, env } = ctx;
+  const usage = 'tasalio heartbeat <handle> [--schedule "0 3 * * *" | --interval <seconds>] -- <command>';
+  if (handle === undefined || handle === '') throw new CliError(`Give the heartbeat's handle: ${usage}`, 'usage');
+  if (rest.length === 0) throw new CliError(`Give the command after --: ${usage}`, 'usage');
+
+  const whole = (name: string, unit: string): number | undefined => {
+    const value = flags.get(name);
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !/^\d+$/.test(value)) throw new CliError(`--${name} is a whole number of ${unit}, not "${value}".`, 'usage');
+
+    return Number(value);
+  };
+  const monitor = {
+    ...optional('name', text(flags, 'name')),
+    ...optional('schedule', text(flags, 'schedule')),
+    ...optional('interval_seconds', whole('interval', 'seconds')),
+    ...optional('timezone', text(flags, 'timezone')),
+    ...optional('grace', whole('grace', 'minutes')),
+  };
+  if (monitor.schedule !== undefined && monitor.interval_seconds !== undefined) throw new CliError('Give --schedule or --interval, not both.', 'usage');
+
+  const result = await cronRun(handle, rest, {
+    ...checkInOptions(ctx),
+    ...optional('key', text(flags, 'key')),
+    ...optional('environment', text(flags, 'env')),
+    release: text(flags, 'release') ?? releaseSource(env).release,
+    ...(Object.keys(monitor).length === 0 ? {} : { monitor }),
+  });
+  out.emit({ type: 'heartbeat', runId: result.runId, exitCode: result.exitCode });
+
+  return result.exitCode;
+}
+
+async function cron(action: string | undefined, token: string | undefined, word: string | undefined, rest: string[], ctx: Context): Promise<number> {
+  const { out, flags } = ctx;
+  if (token === undefined || token === '') throw new CliError('Give the heartbeat token: tasalio cron run <token> -- <command>', 'usage');
+  const options = { ...checkInOptions(ctx), token: true };
 
   if (action === 'run') {
     if (rest.length === 0) throw new CliError('Give the command after --: tasalio cron run <token> -- ./nightly.sh', 'usage');
-    const result = await cronRun(token, rest, { ...options, toStderr: out.json });
+    const result = await cronRun(token, rest, options);
     out.emit({ type: 'cron', runId: result.runId, exitCode: result.exitCode });
 
     return result.exitCode;
@@ -355,7 +404,7 @@ async function cron(action: string | undefined, token: string | undefined, word:
     if (typeof signal !== 'number' && !['start', 'ok', 'fail'].includes(signal)) {
       throw new CliError(`"${word}" is not start, ok, fail or an exit code from 0 to 255.`, 'usage');
     }
-    const ok = await checkIn(token, signal, { ...options, ...optional('body', text(flags, 'body')) });
+    const ok = await checkIn(token, signal, { ...options, ...optional('output', text(flags, 'body')) });
     out.emit({ type: 'cron', signal, ok });
     out.say(ok ? `Sent ${signal}.` : `${signal} was not accepted.`);
 

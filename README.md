@@ -136,12 +136,33 @@ Builds already stamped with a `_sentryDebugIds` registry keep their ids.
 | `sourcemaps inject <dir>`, `check <dir>`, `resolve <map>`, `explain <issue>` | Stamp only; see what the server holds; resolve a position; see why an issue's frames did not resolve. |
 | `release` | Print the release the SDK and uploads will use. No network. |
 | `deploys new --env production` | Record a deploy of the release. |
-| `cron run <token> -- <cmd …>` | Run a job as a heartbeat: a start ping, then its exit code with the last 10 KB of output, under one run id. The job's exit code is the command's. |
+| `heartbeat <handle> -- <cmd …>` | Run a job as a heartbeat, by its handle and the secret key (`TASALIO_KEY`): a start check-in, then `ok` or `fail` with the duration, the exit code and the last 10,000 bytes of output, under one run id. See [Heartbeats](#heartbeats). |
+| `cron run <token> -- <cmd …>` | The same by a heartbeat's 32-hex token, with no key: a start ping, then the exit code with the output. |
 | `cron ping <token> start\|ok\|fail\|<code>` | Send one ping. |
 | `test-error` | Send a tagged error and wait until it shows up as an issue. |
 | `doctor [--dir dist] [--json]` | Check the host, the key, the sign-in and a build. |
 
 `--json` turns every command into NDJSON on stdout, one object with a `type` per result, errors included. Narration goes nowhere and warnings go to stderr.
+
+### Heartbeats
+
+```sh
+export TASALIO_KEY=tsl_sk_...   # the secret key (keys create otlp); the CLI key cannot check in
+npx @tasalio/cli heartbeat nightly-sync --schedule "0 3 * * *" --timezone Europe/Paris --grace 10 -- ./sync.sh
+```
+
+The job starts at once and never waits for Tasalio. Its exit code is the command's exit code, whatever came of the check-ins: 127 when it could not start, 128 plus the signal's number when a signal killed it. A job that exits 0 is `ok`; 1 to 255 is `fail` with that code; a signal or any other code is `fail` with none.
+
+| Flag | |
+|---|---|
+| `--schedule "<cron>"` or `--interval <seconds>` | When a run is expected. Either one, sent with the start check-in, creates the heartbeat when the handle is new and updates it otherwise. |
+| `--timezone <IANA name>`, `--grace <minutes>`, `--name <name>` | The schedule's timezone, how late a run may be, and the name shown in Tasalio. Sent the same way. |
+| `--env <environment>` | Which environment's state the run moves. `TASALIO_ENVIRONMENT`, else `production`. |
+| `--release <name>`, `--rid <run id>`, `--key <secret key>` | The release shown on the run (as `tasalio release` prints it), your own run id, and the key in place of `TASALIO_KEY`. |
+
+Without those flags the heartbeat has to exist already: a handle Tasalio does not know answers 404, and nothing more is sent for that run. A config the server cannot apply is a warning, and the check-in still counts. A check-in that meets a network error, a timeout, a 408 or a 5xx is tried 3 times, 1 s then 2 s apart, within 10 s in all, so the exit is held 10 s at most for each of the two check-ins. Nothing is sent when the environment is `development`, `dev`, `local`, `test` or `testing`, unless `TASALIO_HEARTBEATS=true`. With `--json` the job's stdout goes to stderr and stdout carries one `{"type":"heartbeat","runId":…,"exitCode":…}`.
+
+A value of 32 lowercase hex characters in place of the handle is a heartbeat's token, pinged as `cron run` does.
 
 ## Exit codes
 
@@ -151,7 +172,7 @@ A failed command exits with the code of its cause, in CI too. `sourcemaps upload
 
 ## Environment
 
-`TASALIO_CLI_KEY`, `TASALIO_RELEASE`, `TASALIO_HOST`, `TASALIO_STRICT`, `TASALIO_DEBUG`, `TASALIO_DISABLE`, `TASALIO_TOKEN` (a bearer for agent commands, instead of `login`), `TASALIO_MCP_URL`, `TASALIO_CREDENTIALS` (default `~/.config/tasalio/credentials.json`, mode 0600).
+`TASALIO_CLI_KEY`, `TASALIO_KEY` (the secret key, for `heartbeat`; the public key for `test-error`), `TASALIO_ENVIRONMENT`, `TASALIO_HEARTBEATS`, `TASALIO_RELEASE`, `TASALIO_HOST`, `TASALIO_STRICT`, `TASALIO_DEBUG`, `TASALIO_DISABLE`, `TASALIO_TOKEN` (a bearer for agent commands, instead of `login`), `TASALIO_MCP_URL`, `TASALIO_CREDENTIALS` (default `~/.config/tasalio/credentials.json`, mode 0600).
 
 Proxies and certificates: `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` are honoured (HTTPS goes through a CONNECT tunnel). For a TLS-inspecting proxy or a private CA, set `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`, or `NODE_USE_SYSTEM_CA=1` to use the system store. In a Docker build where git refuses the checkout ("dubious ownership"), run `git config --global --add safe.directory "$PWD"` or set `TASALIO_RELEASE`.
 
@@ -203,7 +224,8 @@ Put the key in the CI's secrets with `npx @tasalio/cli keys create cli --to gh` 
 A cron job:
 
 ```sh
-0 3 * * * npx @tasalio/cli cron run nightly-sync -- ./sync.sh
+TASALIO_KEY=tsl_sk_...
+0 3 * * * npx @tasalio/cli heartbeat nightly-sync --schedule "0 3 * * *" -- ./sync.sh
 ```
 
 ## AGENTS.md
