@@ -8,6 +8,7 @@ import { deploy, testError } from './commands/ingest.js';
 import { inject } from './commands/inject.js';
 import { installAgents } from './commands/install.js';
 import { resolvePosition } from './commands/resolve.js';
+import { uploadSymbols } from './commands/symbols.js';
 import { check, upload, type UploadSummary } from './commands/upload.js';
 import { resolve, type Resolved } from './config.js';
 import type { Artifact } from './discover.js';
@@ -55,6 +56,9 @@ Source maps
   sourcemaps check <dir>    Which maps the server already holds, and their debug ids.
   sourcemaps resolve <map> --line <n> --column <n>
   sourcemaps explain <issue>  Why an issue's frames did not resolve.
+  symbols upload <dir or files …> [--release r] [--dist d]
+                            The .symbols files a Dart or Flutter build wrote with
+                            --split-debug-info, so its address frames resolve.
 
 Releases, deploys, heartbeats
   release               Print the release the SDK and uploads will use. No network.
@@ -295,6 +299,30 @@ async function dispatch(positional: string[], rest: string[], repeated: Args['re
   }
 
   if (command === 'doctor') return runDoctor(config, key, ctx);
+
+  if (command === 'symbols') {
+    if (action !== 'upload' || positional.length < 3) throw new CliError('Try: tasalio symbols upload <dir or files> --release <release>', 'usage');
+    failOn(config);
+    const release = config.release || releaseSource(env).release;
+    if (key === '') throw new CliError('Missing a key.', 'auth', 'Pass --key, set TASALIO_CLI_KEY, or run tasalio login.');
+    if (release === '') throw new CliError('Missing a release.', 'usage', 'Pass --release or set TASALIO_RELEASE, matching what your SDK reports.');
+
+    return uploadSymbols(
+      positional.slice(2),
+      {
+        host: config.host,
+        key,
+        release,
+        ...optional('dist', config.dist || undefined),
+        urlPrefix: '',
+        ...(config.timeoutMs === undefined ? {} : { timeoutMs: config.timeoutMs }),
+        ...(config.maxRetries === undefined ? {} : { maxRetries: config.maxRetries }),
+        ...(Object.keys(config.headers).length === 0 ? {} : { headers: config.headers }),
+        ...(config.debug ? { debug: (line: string) => out.warn(`[debug] ${line}`) } : {}),
+      },
+      out,
+    );
+  }
 
   if (command !== 'sourcemaps') throw new CliError(`Unknown command "${command}". Try --help.`, 'usage');
 

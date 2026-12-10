@@ -11,6 +11,10 @@ export const CONSERVATIVE_BATCH_BYTES = 6_000_000;
 
 export const MAX_NAME_BYTES = 64;
 
+export const MAX_SYMBOL_FILE_BYTES = 67_108_864;
+
+export const MAX_SYMBOL_FILES = 4;
+
 export const REQUIRED_SCOPE = 'cli';
 
 export const DEFAULT_HOST = 'https://in.tasalio.com';

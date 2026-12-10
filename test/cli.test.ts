@@ -11,6 +11,8 @@ import {
   MAX_FILE_BYTES,
   MAX_NAME_BYTES,
   MAX_REQUEST_BYTES,
+  MAX_SYMBOL_FILE_BYTES,
+  MAX_SYMBOL_FILES,
   RECOMMENDED_BATCH_BYTES,
 } from '../src/limits.js';
 
@@ -359,6 +361,8 @@ describe('the published contract', () => {
       maxRequestBytes: MAX_REQUEST_BYTES,
       recommendedBatchBytes: RECOMMENDED_BATCH_BYTES,
       maxNameBytes: MAX_NAME_BYTES,
+      maxSymbolFileBytes: MAX_SYMBOL_FILE_BYTES,
+      maxSymbolFilesPerRequest: MAX_SYMBOL_FILES,
     });
   });
 

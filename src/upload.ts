@@ -12,6 +12,8 @@ import {
   MAX_FILE_BYTES,
   MAX_READ_BYTES,
   MAX_REQUEST_BYTES,
+  MAX_SYMBOL_FILE_BYTES,
+  MAX_SYMBOL_FILES,
   RECOMMENDED_BATCH_BYTES,
   REQUIRED_SCOPE,
 } from './limits.js';
@@ -24,6 +26,8 @@ export interface UploadOptions {
   readonly release: string;
   readonly dist?: string;
   readonly urlPrefix: string;
+  /** Symbol files of a compiled build instead of source maps (api.md section 10.2). */
+  readonly kind?: 'symbols';
   timeoutMs?: number;
   concurrency?: number;
   maxRetries?: number;
@@ -44,6 +48,8 @@ export interface Limits {
   readonly recommendedBatchBytes: number;
   readonly concurrency: number;
   readonly compression: readonly string[];
+  readonly maxSymbolFileBytes: number;
+  readonly maxSymbolFilesPerRequest: number;
 }
 
 export interface UploadEntry {
@@ -57,7 +63,9 @@ export interface UploadEntry {
 
 export interface UploadResult {
   readonly stored: number;
-  readonly artifacts: ReadonlyArray<{ file_url?: string; debug_id?: string; size?: number }>;
+  readonly duplicates: number;
+  readonly evicted: number;
+  readonly artifacts: ReadonlyArray<{ file_url?: string; debug_id?: string; size?: number; stored?: boolean }>;
 }
 
 export class UploadError extends Error {
@@ -246,6 +254,8 @@ function readLimits(value: unknown): Limits | null {
     compression: Array.isArray(raw['compression'])
       ? raw['compression'].filter((entry): entry is string => typeof entry === 'string')
       : [],
+    maxSymbolFileBytes: number('maxSymbolFileBytes', MAX_SYMBOL_FILE_BYTES),
+    maxSymbolFilesPerRequest: number('maxSymbolFilesPerRequest', MAX_SYMBOL_FILES),
   };
 }
 
@@ -253,25 +263,28 @@ export const DEFAULT_CONCURRENCY = 4;
 
 export async function send(
   options: UploadOptions,
-  batch: ReadonlyArray<{ entry: UploadEntry; body: string }>,
+  batch: ReadonlyArray<{ entry: UploadEntry; body: string | Buffer }>,
   limits: Limits | null = null,
 ): Promise<UploadResult> {
   const compress = limits?.compression.includes('gzip') === true;
+  const symbols = options.kind === 'symbols';
 
   const parts: Part[] = [
     { name: 'release', value: options.release },
     ...(options.dist === undefined || options.dist === '' ? [] : [{ name: 'dist', value: options.dist }]),
+    ...(symbols ? [{ name: 'kind', value: 'symbols' }] : []),
   ];
 
   for (const { entry, body } of batch) {
     parts.push({
       name: 'files[]',
-      value: compress ? gzipSync(Buffer.from(body, 'utf8'), { level: 6 }) : body,
+      value: compress ? gzipSync(body, { level: 6 }) : body,
       filename: entry.name,
-      contentType: 'application/json',
+      contentType: symbols ? 'application/octet-stream' : 'application/json',
     });
     parts.push({ name: 'urls[]', value: entry.url });
-    parts.push({ name: 'debug_ids[]', value: entry.debugId });
+    // A symbol file's id is the build id the server reads from it.
+    if (!symbols) parts.push({ name: 'debug_ids[]', value: entry.debugId });
   }
 
   const { body, contentType } = multipart(parts);
@@ -324,6 +337,8 @@ export async function send(
     if (reply.status >= 200 && reply.status < 300) {
       return {
         stored: Number(payload['stored'] ?? batch.length),
+        duplicates: Number(payload['duplicates'] ?? 0),
+        evicted: Number(payload['evicted'] ?? 0),
         artifacts: Array.isArray(payload['artifacts']) ? payload['artifacts'] : [],
       };
     }
@@ -335,7 +350,7 @@ export async function send(
       continue;
     }
 
-    throw describe(reply.status, payload, reply.text);
+    throw describe(reply.status, payload, reply.text, symbols ? 'symbol file' : 'map');
   }
 }
 
@@ -369,7 +384,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function describe(status: number, payload: Record<string, unknown>, raw: string): UploadError {
+function describe(status: number, payload: Record<string, unknown>, raw: string, what: string): UploadError {
   const code = String(payload['error'] ?? payload['message'] ?? '') || `http_${status}`;
 
   switch (code) {
@@ -431,10 +446,18 @@ function describe(status: number, payload: Record<string, unknown>, raw: string)
 
     case 'file_too_large':
       return new UploadError(
-        `A map is over the ${mb(Number(payload['max_bytes'] ?? MAX_FILE_BYTES))} per-file limit.`,
+        `A ${what} is over the ${mb(Number(payload['max_bytes'] ?? MAX_FILE_BYTES))} per-file limit.`,
         status,
         code,
-        'Split the bundle, or exclude that chunk with --ignore.',
+        what === 'map' ? 'Split the bundle, or exclude that chunk with --ignore.' : undefined,
+      );
+
+    case 'invalid_symbol_file':
+      return new UploadError(
+        'A file is not a symbol file, so none of that request was stored.',
+        status,
+        code,
+        'A symbol file is an ELF with a build id and DWARF debug info, as flutter build --split-debug-info and dart compile exe --save-debugging-info write.',
       );
 
     case 'payload_too_large':
