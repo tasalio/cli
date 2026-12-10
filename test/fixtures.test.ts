@@ -17,7 +17,7 @@ interface Scenario {
   options?: { key?: string; environment?: string; heartbeats?: boolean };
   respond?: { status: number; body?: unknown; headers?: Record<string, string>; endpoint?: string }[];
   steps: Step[];
-  expect: { sent?: Record<string, unknown>[]; notSent?: Record<string, unknown>[]; requests?: Record<string, number>; logged?: string[] };
+  expect: { sent?: Record<string, unknown>[]; notSent?: Record<string, unknown>[]; neverSent?: string[]; requests?: Record<string, number>; logged?: string[] };
 }
 
 const manifest = JSON.parse(readFileSync(new URL('../tasalio-spec.json', import.meta.url), 'utf8')) as {
@@ -38,6 +38,7 @@ const mine = applicable.filter((s) => !(s.name in manifest.skipped));
 async function ingest(respond: Scenario['respond'] = []) {
   const items: Record<string, Record<string, unknown>>[] = [];
   const paths: string[] = [];
+  const bodies: string[] = [];
   const queue = [...respond];
   const server: Server = createServer((request, response) => {
     let body = '';
@@ -46,6 +47,7 @@ async function ingest(respond: Scenario['respond'] = []) {
       const url = new URL(request.url ?? '/', 'http://x');
       const [, , , token, signal = ''] = url.pathname.split('/');
       paths.push(url.pathname);
+      bodies.push(body);
       items.push(
         token === undefined
           ? { checkIn: JSON.parse(body) as Record<string, unknown> }
@@ -62,6 +64,7 @@ async function ingest(respond: Scenario['respond'] = []) {
     host: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     items,
     paths,
+    bodies,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 }
@@ -155,6 +158,7 @@ describe('spec fixtures', () => {
         for (const [field, label] of Object.entries(same ?? {})) expect(fields[field]).toBe(remembered.get(label));
       }
       for (const entry of scenario.expect.notSent ?? []) expect(server.items.filter((item) => matches(item, entry)), JSON.stringify(entry)).toEqual([]);
+      for (const secret of scenario.expect.neverSent ?? []) expect(server.bodies.join('\n')).not.toContain(secret);
       for (const [endpoint, count] of Object.entries(scenario.expect.requests ?? {})) expect(server.paths.filter((path) => path === endpoint), endpoint).toHaveLength(count);
       for (const level of scenario.expect.logged ?? []) expect(logged).toContain(level);
     });

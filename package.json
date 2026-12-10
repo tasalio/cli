@@ -129,6 +129,7 @@
   ],
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node scripts/postbuild.mjs",
+    "contracts": "node scripts/contracts.mjs",
     "prepack": "pnpm build",
     "test": "vitest run",
     "test:bundlers": "vitest run --config vitest.bundlers.config.ts",

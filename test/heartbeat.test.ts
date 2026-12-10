@@ -213,14 +213,36 @@ describe('heartbeat', () => {
     expect(warnings[0]).toContain('grace must be 1 to 40320');
   });
 
-  it('exits with the job\'s code once each check-in has timed out, when ingest never answers', async () => {
+  it('holds the exit 2 s at most when ingest never answers, the start check-in included', async () => {
     answer = () => {};
     const began = performance.now();
-    const result = await cronRun('nightly-sync', ['node', '-e', 'process.exit(6)'], { host, key: KEY, env: {}, timeoutMs: 400, warn: (line) => warnings.push(line) });
 
-    expect(result.exitCode).toBe(6);
-    expect(performance.now() - began).toBeLessThan(3000);
+    expect(await heartbeat(['nightly-sync', '--', 'node', '-e', 'process.exit(6)'])).toBe(6);
+    expect(performance.now() - began).toBeGreaterThan(1900);
+    expect(performance.now() - began).toBeLessThan(3500);
     expect(warnings).toHaveLength(2);
+  });
+
+  it('gives up on a retry the exit budget has no room for', async () => {
+    answer = (_path, _body, response) => void response.writeHead(503).end('{}');
+    const began = performance.now();
+    const result = await cronRun('nightly-sync', ['node', '-e', ''], { host, key: KEY, env: {}, shutdownTimeoutMs: 300, warn: (line) => warnings.push(line) });
+
+    expect(result.exitCode).toBe(0);
+    expect(performance.now() - began).toBeLessThan(1500);
+    expect(warnings).toHaveLength(2);
+  });
+
+  it('filters secrets out of the output before it is cut, on either route', async () => {
+    const secret = 'xyz_sk_4eC39HqLyjWDarjtT1zdp7dc';
+    const job = ['--', 'node', '-e', `process.stdout.write(${JSON.stringify(`${secret} `)} + "x".repeat(9987))`];
+
+    await heartbeat(['nightly-sync', ...job]);
+    const output = sent()[1]!['output'];
+    await heartbeat([TOKEN, ...job]);
+
+    expect(output).toBe(`[Filtered] ${'x'.repeat(9987)}`);
+    expect(requests[3]!.body).toBe(output);
   });
 
   it('runs the job and keeps its exit code without the secret key, and sends nothing', async () => {

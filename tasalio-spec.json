@@ -6,10 +6,9 @@
   "capabilities": ["heartbeats"],
   "skipped": {
     "the error a heartbeat run throws names the handle and the run": "The CLI runs commands and captures no errors: it has no /v1/errors sender.",
-    "withHeartbeat never waits on the network": "No background sender: the job starts at once, and withHeartbeat settles after its finish ping, within the request timeout.",
+    "withHeartbeat never waits on the network": "No background sender: the job starts at once, and withHeartbeat settles after its finish ping, within shutdownTimeoutMs.",
     "startHeartbeat pings at once and then every interval": "The CLI wraps one command per run: it has no worker loop to keep alive.",
     "once ticked, startHeartbeat pings only after a tick": "The CLI wraps one command per run: it has no worker loop to keep alive.",
-    "startHeartbeat waits at least 30 seconds between pings": "The CLI wraps one command per run: it has no worker loop to keep alive.",
-    "a heartbeat's failure output is filtered": "Not yet: the CLI sends a job's output tail as it is, and ingest redacts it before storing (api.md section 18.2)."
+    "startHeartbeat waits at least 30 seconds between pings": "The CLI wraps one command per run: it has no worker loop to keep alive."
   }
 }

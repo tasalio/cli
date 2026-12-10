@@ -151,7 +151,7 @@ export TASALIO_KEY=tsl_sk_...   # the secret key (keys create otlp); the CLI key
 npx @tasalio/cli heartbeat nightly-sync --schedule "0 3 * * *" --timezone Europe/Paris --grace 10 -- ./sync.sh
 ```
 
-The job starts at once and never waits for Tasalio. Its exit code is the command's exit code, whatever came of the check-ins: 127 when it could not start, 128 plus the signal's number when a signal killed it. A job that exits 0 is `ok`; 1 to 255 is `fail` with that code; a signal or any other code is `fail` with none.
+The job starts at once and never waits for Tasalio. Its output is filtered before it is sent: private keys, passwords in URLs, assigned secrets, tokens, API keys of well-known formats, card numbers and IBANs become `[Filtered]`, for `cron run` too. Its exit code is the command's exit code, whatever came of the check-ins: 127 when it could not start, 128 plus the signal's number when a signal killed it. A job that exits 0 is `ok`; 1 to 255 is `fail` with that code; a signal or any other code is `fail` with none.
 
 | Flag | |
 |---|---|
@@ -160,7 +160,7 @@ The job starts at once and never waits for Tasalio. Its exit code is the command
 | `--env <environment>` | Which environment's state the run moves. `TASALIO_ENVIRONMENT`, else `production`. |
 | `--release <name>`, `--rid <run id>`, `--key <secret key>` | The release shown on the run (as `tasalio release` prints it), your own run id, and the key in place of `TASALIO_KEY`. |
 
-Without those flags the heartbeat has to exist already: a handle Tasalio does not know answers 404, and nothing more is sent for that run. A config the server cannot apply is a warning, and the check-in still counts. A check-in that meets a network error, a timeout, a 408 or a 5xx is tried 3 times, 1 s then 2 s apart, within 10 s in all, so the exit is held 10 s at most for each of the two check-ins. Nothing is sent when the environment is `development`, `dev`, `local`, `test` or `testing`, unless `TASALIO_HEARTBEATS=true`. With `--json` the job's stdout goes to stderr and stdout carries one `{"type":"heartbeat","runId":…,"exitCode":…}`.
+Without those flags the heartbeat has to exist already: a handle Tasalio does not know answers 404, and nothing more is sent for that run. A config the server cannot apply is a warning, and the check-in still counts. A check-in that meets a network error, a timeout, a 408 or a 5xx is tried 3 times, 1 s then 2 s apart, within 10 s in all. Once the job is over, what is still to be sent gets 2 s in all, so a Tasalio outage never holds the exit longer than that. Nothing is sent when the environment is `development`, `dev`, `local`, `test` or `testing`, unless `TASALIO_HEARTBEATS=true`. With `--json` the job's stdout goes to stderr and stdout carries one `{"type":"heartbeat","runId":…,"exitCode":…}`.
 
 A value of 32 lowercase hex characters in place of the handle is a heartbeat's token, pinged as `cron run` does.
 

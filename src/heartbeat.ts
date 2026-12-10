@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { truthy } from './config.js';
 import { reason, send } from './http.js';
 import { DEFAULT_HOST } from './limits.js';
+import { redact } from './redact.js';
 import { invocation } from './spawn.js';
 
 export type Signal = 'start' | 'ok' | 'fail' | number;
@@ -36,16 +37,24 @@ export interface CheckInOptions {
   readonly token?: boolean;
   /** One deadline for the check-in, its retries included. */
   readonly timeoutMs?: number;
+  /** The whole wait once the job is over: a start still on its way, the finish and its retries. 2000. */
+  readonly shutdownTimeoutMs?: number;
+  /** Ends the check-in and its retries when it aborts. */
+  readonly signal?: AbortSignal;
   readonly warn?: (line: string) => void;
   readonly error?: (line: string) => void;
   readonly env?: Record<string, string | undefined>;
-  readonly sleep?: (ms: number) => Promise<void>;
+  readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<unknown>;
   /** Echo the job's stdout to our stderr, so stdout stays machine-readable. */
   readonly toStderr?: boolean;
 }
 
 const OUTPUT_BYTES = 10_000;
+/** Output is cut to its limit plus this, redacted, then cut to its limit, so no secret is half cut (SPEC section 19.3). */
+const SLACK_BYTES = 1024;
 const TIMEOUT_MS = 10_000;
+const SHUTDOWN_MS = 2000;
+const KEPT_BYTES = OUTPUT_BYTES + SLACK_BYTES + 4;
 const TOKEN = /^[\da-f]{32}$/;
 const DEVELOPMENT = ['development', 'dev', 'local', 'test', 'testing'];
 
@@ -53,9 +62,9 @@ const DEVELOPMENT = ['development', 'dev', 'local', 'test', 'testing'];
 const once = new Set<string>();
 
 /** The last 10,000 UTF-8 bytes of a job's output, starting on a character. */
-export function tail(output: string): string {
+export function tail(output: string, limit = OUTPUT_BYTES): string {
   const bytes = Buffer.from(output);
-  let at = Math.max(0, bytes.length - OUTPUT_BYTES);
+  let at = Math.max(0, bytes.length - limit);
   while (at < bytes.length && (bytes[at]! & 0xc0) === 0x80) at += 1;
 
   return at === 0 ? output : bytes.subarray(at).toString();
@@ -109,7 +118,7 @@ async function deliver(handle: string, status: Signal, options: CheckInOptions):
 
   const code = typeof status === 'number' && Number.isInteger(status) && status >= 0 && status <= 255 ? status : undefined;
   const state = status === 'start' ? 'start' : status === 'ok' || code === 0 ? 'ok' : 'fail';
-  const output = tail(options.output ?? '');
+  const output = tail(redact(tail(options.output ?? '', OUTPUT_BYTES + SLACK_BYTES)));
   const request = byToken
     ? {
         url: `${host}/v1/check-ins/${encodeURIComponent(handle)}${status === 'ok' ? '' : `/${code ?? state}`}${options.runId === undefined ? '' : `?rid=${encodeURIComponent(options.runId)}`}`,
@@ -134,11 +143,18 @@ async function deliver(handle: string, status: Signal, options: CheckInOptions):
       };
 
   // In order and in-line: three attempts, 1 s then 2 s apart, inside the one deadline.
+  const over = (): boolean => options.signal?.aborted === true;
   const deadline = performance.now() + (options.timeoutMs ?? TIMEOUT_MS);
   for (let attempt = 1; ; attempt += 1) {
     let reply: { status: number; text: string };
     try {
-      reply = await send({ method: 'POST', ...request, timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())), env });
+      reply = await send({
+        method: 'POST',
+        ...request,
+        timeoutMs: Math.max(1, Math.ceil(deadline - performance.now())),
+        env,
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
+      });
     } catch (failure) {
       reply = { status: 0, text: reason(failure) };
     }
@@ -152,9 +168,9 @@ async function deliver(handle: string, status: Signal, options: CheckInOptions):
     }
     if (reply.status === 0 || reply.status === 408 || reply.status >= 500) {
       const wait = 1000 << (attempt - 1);
-      if (attempt < 3 && performance.now() + wait < deadline) {
-        await (options.sleep ?? sleep)(wait);
-        continue;
+      if (attempt < 3 && performance.now() + wait < deadline && !over()) {
+        await (options.sleep ?? pause)(wait, options.signal);
+        if (!over()) continue;
       }
       warn(`${name}: ${state} was not sent after ${attempt} attempt(s): ${reply.status === 0 ? reply.text : `HTTP ${reply.status}`}`);
     } else if (reply.status === 404) {
@@ -171,6 +187,8 @@ async function deliver(handle: string, status: Signal, options: CheckInOptions):
   }
 }
 
+const pause = (ms: number, signal?: AbortSignal): Promise<unknown> => sleep(ms, undefined, signal === undefined ? {} : { signal }).catch(() => {});
+
 function answered(text: string): Record<string, unknown> {
   try {
     const parsed: unknown = JSON.parse(text);
@@ -181,20 +199,30 @@ function answered(text: string): Record<string, unknown> {
   }
 }
 
-/** Sends `start` without waiting for it, so the job never waits on the network. `finish` sends after it. */
+/**
+ * Sends `start` without waiting for it, so the job never waits on the network. `finish` sends after it, and once the
+ * job is over the two share one budget, `shutdownTimeoutMs`, so no check-in holds the exit for longer.
+ */
 function begin(handle: string, options: CheckInOptions): { runId: string; finish(status: Signal, output?: string): Promise<boolean> } {
   const runId = options.runId ?? randomUUID();
   const { monitor: _onStartOnly, ...rest } = options;
+  const over = new AbortController();
   const began = performance.now();
-  const started = checkIn(handle, 'start', { ...options, runId });
+  const started = checkIn(handle, 'start', { ...options, runId, signal: over.signal });
 
   return {
     runId,
     finish: async (status, output) => {
       const durationMs = performance.now() - began;
-      await started;
+      const budget = options.shutdownTimeoutMs ?? SHUTDOWN_MS;
+      const timer = setTimeout(() => over.abort(new Error(`no answer within ${budget} ms of the job ending`)), budget);
+      try {
+        await started;
 
-      return checkIn(handle, status, { ...rest, runId, durationMs, ...(output === undefined ? {} : { output }) });
+        return await checkIn(handle, status, { ...rest, runId, durationMs, signal: over.signal, ...(output === undefined ? {} : { output }) });
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }
@@ -226,8 +254,8 @@ export async function cronRun(handle: string, command: readonly string[], option
   let kept = Buffer.alloc(0);
   const keep = (chunk: Buffer): void => {
     kept = Buffer.concat([kept, chunk]);
-    // Four bytes more than the tail, so a character this cut splits never reaches it.
-    if (kept.length > OUTPUT_BYTES + 4) kept = kept.subarray(kept.length - OUTPUT_BYTES - 4);
+    // Four bytes more than is read, so a character this cut splits never reaches the output.
+    if (kept.length > KEPT_BYTES) kept = kept.subarray(kept.length - KEPT_BYTES);
   };
 
   const file = command[0]!;
