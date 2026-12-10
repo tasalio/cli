@@ -138,13 +138,13 @@ describe('symbols upload', () => {
     expect(err.join('\n')).toContain('huge.symbols');
   });
 
-  it('falls back to the spec\'s limits, unzipped, when the server reports none', async () => {
+  it('falls back to the spec\'s limits, still gzipped, when the server reports none', async () => {
     limits = undefined;
     const dir = await build(['a.symbols', 'b.symbols', 'c.symbols', 'd.symbols', 'e.symbols']);
 
     expect(await symbols(dir, '--release', 'r1')).toBe(0);
     expect(uploads.map((upload) => upload.files.length)).toEqual([MAX_SYMBOL_FILES, 1]);
-    expect(uploads[0]!.gzipped).toEqual([false, false, false, false]);
+    expect(uploads[0]!.gzipped).toEqual([true, true, true, true]);
     expect(MAX_SYMBOL_FILE_BYTES).toBe(67_108_864);
   });
 

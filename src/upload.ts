@@ -266,8 +266,9 @@ export async function send(
   batch: ReadonlyArray<{ entry: UploadEntry; body: string | Buffer }>,
   limits: Limits | null = null,
 ): Promise<UploadResult> {
-  const compress = limits?.compression.includes('gzip') === true;
   const symbols = options.kind === 'symbols';
+  // Every deployment that takes symbol files inflates gzip, and a part over 20 MiB as sent is refused.
+  const compress = symbols || limits?.compression.includes('gzip') === true;
 
   const parts: Part[] = [
     { name: 'release', value: options.release },
