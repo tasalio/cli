@@ -140,7 +140,7 @@ Builds already stamped with a `_sentryDebugIds` registry keep their ids.
 | `heartbeat <handle> -- <cmd …>` | Run a job as a heartbeat, by its handle and the secret key (`TASALIO_KEY`): a start check-in, then `ok` or `fail` with the duration, the exit code and the last 10,000 bytes of output, under one run id. See [Heartbeats](#heartbeats). |
 | `cron run <token> -- <cmd …>` | The same by a heartbeat's 32-hex token, with no key: a start ping, then the exit code with the output. |
 | `cron ping <token> start\|ok\|fail\|<code>` | Send one ping. |
-| `test-error` | Send a tagged error and wait until it shows up as an issue. |
+| `test-error` | Send a tagged error with the public key (`TASALIO_KEY`, else the sign-in's project key); when signed in, wait until it shows up as an issue. |
 | `monitors list`, `monitors apply <file> [--yes] [--prune]` | Keep the project's monitors in a file, by handle. See [Monitors and maintenance](#monitors-and-maintenance). |
 | `maintenance start --title <t> --for 30m`, `maintenance end <id>` | Open a maintenance window around a deploy, and end it. |
 | `doctor [--dir dist] [--json]` | Check the host, the key, the sign-in and a build. |
