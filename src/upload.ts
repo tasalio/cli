@@ -172,7 +172,10 @@ export function rewrite(mapJson: string, root?: string): string {
         try {
           value = fileURLToPath(value);
         } catch {
-          // Not a local path (`file://host/x`): left to the scheme strip below.
+          // A POSIX path read on Windows has no drive; `file://host/x` is no local path and is left to the scheme strip.
+          try {
+            value = fileURLToPath(value, { windows: false });
+          } catch {}
         }
       }
       value = value.replace(SCHEME, '').replace(/^(?:_N_E\/|\[project\]\/)/, '').replace(/^[^/]+\/\.\//, '');
