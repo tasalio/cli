@@ -340,9 +340,11 @@ describe('a build while ingest is down', () => {
   );
 
   it(
-    'uploads the first esbuild build and not the rebuilds after it',
+    'uploads the first esbuild build, not the rebuilds after it, and warns that the context was a watch',
     async () => {
       const root = await project();
+      const warnings: string[] = [];
+      vi.spyOn(console, 'warn').mockImplementation((line: string) => void warnings.push(line));
       let uploads = 0;
       const server: Server = createServer((request, response) => {
         request.resume();
@@ -373,6 +375,7 @@ describe('a build while ingest is down', () => {
       }
 
       expect(uploads).toBe(1);
+      expect(warnings.filter((line) => line.includes('uploadSourcemaps: false'))).toHaveLength(1);
     },
     60_000,
   );

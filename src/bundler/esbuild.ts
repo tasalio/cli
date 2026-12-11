@@ -97,7 +97,13 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
         if (out === '') return;
         const dir = resolve(base, out);
 
-        // A second build from the same setup is a watch or serve rebuild.
+        // esbuild tells a plugin nothing about watch or serve; a second build is the first sign of one.
+        if (builds === 2 && options.uploadSourcemaps !== false) {
+          console.warn(
+            '[tasalio] this esbuild context rebuilt, so its first build was handled as a release build. ' +
+              'Pass `uploadSourcemaps: false` to tasalioEsbuild() for ctx.watch() and ctx.serve().',
+          );
+        }
         await run.upload(dir, builds > 1);
         await run.cleanup();
       });

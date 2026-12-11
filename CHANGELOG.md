@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- esbuild: the plugin cannot tell `ctx.watch()` or `ctx.serve()` from a build, so their first build is uploaded unless `uploadSourcemaps: false` is passed, as the README now shows. A context that rebuilds now warns that its first build was handled as a release build.
+
 ## 0.8.0
 
 Implements SDK spec 1.6.0.

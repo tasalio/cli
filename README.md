@@ -66,6 +66,8 @@ module.exports = { devtool: 'hidden-source-map', plugins: [new TasalioWebpackPlu
 // esbuild
 import { tasalioEsbuild } from '@tasalio/cli/esbuild';
 await esbuild.build({ sourcemap: true, metafile: true, plugins: [tasalioEsbuild()] });
+// ctx.watch() and ctx.serve(): esbuild gives a plugin no sign of them, so say so
+const ctx = await esbuild.context({ sourcemap: true, plugins: [tasalioEsbuild({ uploadSourcemaps: false })] });
 ```
 
 The Vite plugin also gives the bundle `import.meta.env.TASALIO_HOST`, `TASALIO_ENVIRONMENT` and `TASALIO_RELEASE`, read from the environment and the `.env` files (the release as the upload uses it), so `init({ key: import.meta.env.VITE_TASALIO_KEY, release: import.meta.env.TASALIO_RELEASE })` needs no `VITE_` copies of those. The browser's public key is `VITE_TASALIO_KEY`, and the build fails if it holds a secret key (`tsl_sk_`). `TASALIO_KEY`, the server's secret key, and `TASALIO_CLI_KEY` never reach the bundle.
