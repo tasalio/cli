@@ -28,6 +28,7 @@ interface Seen {
 async function ingest(
   limits: unknown,
   run: (host: string, seen: Seen[]) => Promise<void>,
+  answer = (files: number): [number, string] => [201, JSON.stringify({ stored: files, artifacts: [] })],
 ): Promise<void> {
   const seen: Seen[] = [];
   const server: Server = createServer((request, response) => {
@@ -49,8 +50,9 @@ async function ingest(
         parts: split(Buffer.concat(chunks), /boundary=(.+)$/.exec(contentType)?.[1] ?? ''),
       });
 
-      response.writeHead(201, { 'content-type': 'application/json' });
-      response.end(JSON.stringify({ stored: 1, artifacts: [] }));
+      const [status, body] = answer(seen.at(-1)!.parts.filter((part) => part.name === 'files[]').length);
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(body);
     });
   });
 
@@ -186,6 +188,37 @@ describe('what actually goes on the wire', () => {
     });
   });
 
+  it('sends at most the files per request the server keeps, and counts every one', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tasalio-wire-'));
+    for (let i = 0; i < 150; i += 1) {
+      await writeFile(join(dir, `c${i}.js`), `const c=${i};\n//# sourceMappingURL=c${i}.js.map\n`, 'utf8');
+      await writeFile(join(dir, `c${i}.js.map`), MAP.replace('a.ts', `c${i}.ts`), 'utf8');
+    }
+
+    await ingest({ ...FULL, compression: [] }, async (host, seen) => {
+      const summary = await upload(dir, { host, key: 'k', release: 'r', urlPrefix: '~/', dryRun: false }, silent, silent);
+
+      expect(seen.map((request) => request.parts.filter((part) => part.name === 'files[]').length).sort()).toEqual([100, 50]);
+      expect(summary.stored).toBe(150);
+    });
+  });
+
+  it('fails when the server keeps fewer files than were sent', async () => {
+    const dir = await build();
+    await writeFile(join(dir, 'b.js'), 'const b=2;\n//# sourceMappingURL=b.js.map\n', 'utf8');
+    await writeFile(join(dir, 'b.js.map'), MAP.replace('a.ts', 'b.ts'), 'utf8');
+
+    await ingest({ ...FULL, compression: [] }, async (host) => {
+      await expect(upload(dir, { host, key: 'k', release: 'r', urlPrefix: '~/', dryRun: false }, silent, silent)).rejects.toThrow('took 1 of the 2');
+    }, () => [201, JSON.stringify({ stored: 1, duplicates: 0 })]);
+  });
+
+  it('fails on a 2xx that is not ingest\'s reply', async () => {
+    await ingest({ ...FULL, compression: [] }, async (host) => {
+      await expect(upload(await build(), { host, key: 'k', release: 'r', urlPrefix: '~/', dryRun: false }, silent, silent)).rejects.toThrow('cannot be confirmed');
+    }, () => [200, '<html>Welcome</html>']);
+  });
+
   it('keeps the three arrays paired by index', async () => {
     const dir = await build();
     await writeFile(join(dir, 'b.js'), 'const b=2;\n//# sourceMappingURL=b.js.map\n', 'utf8');
@@ -243,6 +276,12 @@ describe('tidying sources for the server', () => {
     expect(out.sources).toEqual(['src/App.tsx']);
   });
 
+  it('keeps the leading slash of a file:/// source, so it can be made relative', () => {
+    const out = JSON.parse(rewrite('{"version":3,"sources":["file:///build/src/App.tsx","file:///opt/lib/x.js"]}', '/build'));
+
+    expect(out.sources).toEqual(['src/App.tsx', '/opt/lib/x.js']);
+  });
+
   it('leaves a path that is not inside the root alone, rather than spelling it worse', () => {
     const out = JSON.parse(rewrite('{"version":3,"sources":["/opt/lib/x.js"]}', '/build'));
 
@@ -275,6 +314,12 @@ describe('the retry policy', () => {
     expect(backoffMs(0, '5')).toBe(5_000);
     expect(backoffMs(0, '3600')).toBe(60_000);
     expect(backoffMs(0, null)).toBeGreaterThanOrEqual(1_000);
+  });
+
+  it('reads an HTTP-date Retry-After, and waits 10 s on a 408 or 503 without one', () => {
+    expect(backoffMs(0, new Date(Date.now() + 30_000).toUTCString())).toBeGreaterThan(25_000);
+    expect(backoffMs(0, null, 503)).toBeGreaterThanOrEqual(10_000);
+    expect(backoffMs(0, null, 408)).toBeGreaterThanOrEqual(10_000);
   });
 
   it('names itself in a way an ingest log can tell apart', () => {

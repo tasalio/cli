@@ -137,14 +137,13 @@ describe('inject', () => {
 });
 
 describe('the id survives the tools that run after us', () => {
-  it('is readable from the embedded marker once a minifier has stripped the comment', () => {
-    // Vite 8 is Rolldown, whose Oxc minifier runs after renderChunk and deletes comments. Without
-    // the marker the uploader read no id, derived a fresh one from the minified bytes, and filed
-    // the map under an id no stack frame reports.
-    const stripped = inject('const a = 1;\n', ID).code.replace(/^\/\/# debugId=.*$/gm, '');
+  it('is not taken from a stamped library bundled into the chunk', () => {
+    const vendor = `!function(){var e=globalThis;e._sentryDebugIdIdentifier="sentry-dbid-c0ffee00-1234-4abc-8def-0123456789ab"}();\n//# debugId=c0ffee00-1234-4abc-8def-0123456789ab\n`;
+    const chunk = `const a = 1;\n${vendor}run();\n`;
 
-    expect(commentDebugId(stripped)).toBeNull();
-    expect(existingDebugId(stripped)).toBe(ID);
+    expect(existingDebugId(chunk)).toBeNull();
+    expect(snippetCount(inject(chunk, ID).code)).toBe(1);
+    expect(existingDebugId(inject(chunk, ID).code)).toBe(ID);
   });
 
   it('can have its comment written back without moving a line', () => {
@@ -312,10 +311,10 @@ describe('a bundle with more than one sourceMappingURL', () => {
 describe('builds already stamped with another debug id', () => {
   it('reads their debug id instead of stamping a second one', () => {
     const id = 'c0ffee00-1234-4abc-8def-0123456789ab';
-    const stamped = `!function(){var e=globalThis,n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${id}",e._sentryDebugIdIdentifier="sentry-dbid-${id}")}();\nx();`;
+    const stamped = `!function(){var e=globalThis,n=(new e.Error).stack;n&&(e._sentryDebugIds=e._sentryDebugIds||{},e._sentryDebugIds[n]="${id}",e._sentryDebugIdIdentifier="sentry-dbid-${id}")}();\nx();\n//# debugId=${id}\n`;
 
     expect(existingDebugId(stamped)).toBe(id);
-    expect(hasSnippet(stamped)).toBe(true);
+    expect(hasSnippet(stamped, id)).toBe(true);
   });
 });
 

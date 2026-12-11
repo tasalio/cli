@@ -11,7 +11,7 @@ export const REDACT = {
     },
     {
       "name": "url_userinfo",
-      "pattern": "([A-Za-z][A-Za-z0-9+.-]*://)[^/\\s:@]+:[^/\\s@]+@",
+      "pattern": "([A-Za-z][A-Za-z0-9+.-]*://)[^/\\s:@]*:[^/\\s?#]*@",
       "flags": "",
       "replace": "$1[Filtered]@"
     },

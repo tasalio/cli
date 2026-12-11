@@ -65,7 +65,7 @@ async function run(
   root: string,
   withPlugin: boolean,
   outDir = 'dist',
-  overrides: { sourcemap?: boolean } = {},
+  overrides: { sourcemap?: true | 'hidden' } = {},
   pluginOptions: Record<string, unknown> = {},
 ): Promise<Built> {
   const warnings: string[] = [];
@@ -79,8 +79,8 @@ async function run(
       outDir,
       // Without the plugin there is nothing to turn sourcemaps on, and the comparison needs both
       // sides emitting them.
-      ...(overrides.sourcemap === true
-        ? { sourcemap: true as const }
+      ...(overrides.sourcemap !== undefined
+        ? { sourcemap: overrides.sourcemap }
         : withPlugin
           ? {}
           : { sourcemap: 'hidden' as const }),
@@ -175,7 +175,7 @@ describe('the vite plugin, through a real build', () => {
     'shifts the map by exactly the line it inserted, and nothing else',
     async () => {
       const root = await project();
-      const stamped = await run(root, true, 'dist-with', {}, { deleteSourcemapsAfterUpload: false });
+      const stamped = await run(root, true, 'dist-with', { sourcemap: 'hidden' }, { deleteSourcemapsAfterUpload: false });
       const plain = await run(root, false, 'dist-without');
 
       expect(stamped.maps.length).toBeGreaterThanOrEqual(2);
@@ -208,7 +208,7 @@ describe('the vite plugin, through a real build', () => {
       // line out resolves every frame to its neighbour, which is worse than no map at all —
       // nobody doubts a source map that answered.
       const root = await project();
-      const stamped = await run(root, true, 'dist-resolve', {}, { deleteSourcemapsAfterUpload: false });
+      const stamped = await run(root, true, 'dist-resolve', { sourcemap: 'hidden' }, { deleteSourcemapsAfterUpload: false });
       const plain = await run(root, false, 'dist-resolve-plain');
 
       const anchor = (built: Built): Array<{ line: number; segment: number[] }> =>
@@ -252,6 +252,16 @@ describe('the vite plugin, through a real build', () => {
         expect(lines.at(-1)).toMatch(/^\/\/# sourceMappingURL=/);
         expect(chunk.code).toContain('//# debugId=');
       }
+    },
+    60_000,
+  );
+
+  it(
+    'turns no maps on when uploading is off, since nothing would delete them',
+    async () => {
+      const { maps } = await run(await project(), true, 'dist-off');
+
+      expect(maps).toEqual([]);
     },
     60_000,
   );

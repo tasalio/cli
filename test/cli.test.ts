@@ -248,7 +248,7 @@ describe('what a failed upload costs', () => {
     expect(await readFile(join(failed, 'app.js'), 'utf8')).not.toContain('sourceMappingURL');
 
     const worked = await withCopies();
-    const { code, out } = await against(201, { stored: 1, artifacts: [] }, (host) => upload(worked, host, '--delete-after', '--json'));
+    const { code, out } = await against(201, { stored: 1, duplicates: 1, artifacts: [] }, (host) => upload(worked, host, '--delete-after', '--json'));
     expect(code).toBe(0);
     expect((await readdir(worked)).filter((f) => f.endsWith('.map'))).toEqual([]);
     expect(JSON.parse(out.at(-1)!)).toMatchObject({ type: 'sourcemaps.upload', uploaded: 2, duplicates: 1, empty: 1, deleted: 4 });

@@ -44,17 +44,19 @@ export function tasalioSerializer(inner: Serializer = defaultSerializer()): Seri
   return async (entryPoint, preModules, graph, options) => {
     if (graph.transformOptions?.hot === true || graph.transformOptions?.dev === true) return inner(entryPoint, preModules, graph, options);
 
-    const result = await inner(entryPoint, withPremodule(preModules), graph, options);
+    const premodules = withPremodule(preModules);
+    const result = await inner(entryPoint, premodules, graph, options);
     // Expo's static export hands back its artifacts as JSON; that is not one bundle to stamp.
     if (typeof result === 'string' && /^\s*[[{]/.test(result)) return result;
-    const bundle = typeof result === 'string' ? { code: result, map: null } : (result as { code?: unknown; map?: unknown } | null);
+    // For a bare string Metro builds the map from its own premodules, which lack ours: one line out.
+    const bundle = typeof result === 'string' ? { code: result, map: sourceMap(premodules, graph, options) } : (result as { code?: unknown; map?: unknown } | null);
     if (bundle === null || typeof bundle !== 'object' || Array.isArray(result) || typeof bundle.code !== 'string' || !bundle.code.includes(PLACEHOLDER)) {
       return result;
     }
 
     const debugId = deriveDebugId(bundle.code);
     const code = setDebugIdComment(bundle.code.split(PLACEHOLDER).join(debugId), debugId);
-    if (typeof bundle.map !== 'string') return typeof result === 'string' ? code : { ...bundle, code };
+    if (typeof bundle.map !== 'string') return { ...bundle, code };
 
     return { ...bundle, code, map: JSON.stringify({ ...(JSON.parse(bundle.map.split(PLACEHOLDER).join(debugId)) as object), debugId }) };
   };
@@ -75,37 +77,40 @@ function withPremodule(preModules: readonly Module[]): Module[] {
   return [...preModules.slice(0, at), premodule, ...preModules.slice(at)];
 }
 
-/** Metro's own serializer, as `metro` exports it, from the app's install. */
-function defaultSerializer(): Serializer {
-  const load = (name: string): unknown => {
-    const require = createRequire(join(process.cwd(), 'package.json'));
-    for (const base of ['metro/private', 'metro/src']) {
-      try {
-        const found = require(`${base}/${name}`) as Record<string, unknown>;
-        const own = name.split('/').pop()!;
+type Fn = (...args: unknown[]) => unknown;
 
-        return found['default'] ?? found[own] ?? found;
-      } catch {
-        // Metro 0.83 moved its internals under `private`.
-      }
+/** A Metro internal, from the app's install. */
+function metro(name: string): Fn {
+  const require = createRequire(join(process.cwd(), 'package.json'));
+  for (const base of ['metro/private', 'metro/src']) {
+    try {
+      const found = require(`${base}/${name}`) as Record<string, unknown>;
+      const own = name.split('/').pop()!;
+
+      return (found['default'] ?? found[own] ?? found) as Fn;
+    } catch {
+      // Metro 0.83 moved its internals under `private`.
     }
-    throw new Error(`Metro's ${name} was not found from ${process.cwd()}; run the build from the app's folder.`);
-  };
-  type Fn = (...args: unknown[]) => unknown;
+  }
+  throw new Error(`Metro's ${name} was not found from ${process.cwd()}; run the build from the app's folder.`);
+}
 
+function sourceMap(preModules: readonly Module[], graph: Graph, options: Record<string, unknown>): string {
+  const moduleId = options['createModuleId'] as (path: string) => number;
+  const modules = [...graph.dependencies.values()].sort((a, b) => moduleId(a.path) - moduleId(b.path));
+
+  return metro('DeltaBundler/Serializers/sourceMapString')([...preModules, ...modules], {
+    excludeSource: options['excludeSource'],
+    processModuleFilter: options['processModuleFilter'],
+    shouldAddToIgnoreList: options['shouldAddToIgnoreList'],
+  }) as string;
+}
+
+/** Metro's own serializer, as `metro` exports it. */
+function defaultSerializer(): Serializer {
   return (entryPoint, preModules, graph, options) => {
-    const baseJSBundle = load('DeltaBundler/Serializers/baseJSBundle') as Fn;
-    const bundleToString = load('lib/bundleToString') as Fn;
-    const sourceMapString = load('DeltaBundler/Serializers/sourceMapString') as Fn;
-    const moduleId = options['createModuleId'] as (path: string) => number;
-    const { code } = bundleToString(baseJSBundle(entryPoint, preModules, graph, options)) as { code: string };
-    const modules = [...graph.dependencies.values()].sort((a, b) => moduleId(a.path) - moduleId(b.path));
-    const map = sourceMapString([...preModules, ...modules], {
-      excludeSource: options['excludeSource'],
-      processModuleFilter: options['processModuleFilter'],
-      shouldAddToIgnoreList: options['shouldAddToIgnoreList'],
-    });
+    const { code } = metro('lib/bundleToString')(metro('DeltaBundler/Serializers/baseJSBundle')(entryPoint, preModules, graph, options)) as { code: string };
 
-    return { code, map };
+    return { code, map: sourceMap(preModules, graph, options) };
   };
 }

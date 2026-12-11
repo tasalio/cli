@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AGENTS_MD_BEGIN, AGENTS_MD_END, runAgent as runWith, toolArguments, upsertBlock } from '../src/commands/agent.js';
 import { output } from '../src/out.js';
 import { load, save } from '../src/agent/store.js';
+import { NetworkError } from '../src/agent/net.js';
+import { listen, pollDevice, type Pending } from '../src/agent/oauth.js';
 import { calls, fakeCommand } from './fake-command.js';
 
 type Io = { log: (line: string) => void; fail: (line: string) => void; env: NodeJS.ProcessEnv; interactive?: boolean } & Record<string, unknown>;
@@ -289,8 +291,10 @@ describe('agent commands', () => {
     expect(await create([['to', 'netlify']])).toBe(0);
     expect(await calls(log)).toEqual([
       ['vercel', 'env', 'add', 'TASALIO_CLI_KEY', 'preview'],
-      ['netlify', 'env:set', 'TASALIO_CLI_KEY', 'tsl_sk_cli_secret', '--secret'],
+      ['netlify', 'env:import', expect.stringMatching(/\.env$/)],
+      ['netlify', 'env:set', 'TASALIO_CLI_KEY', '--secret'],
     ]);
+    expect(await readFile(log, 'utf8')).not.toContain('tsl_sk_cli_secret');
   });
 
   it('says where a key may go when --to is missing', async () => {
@@ -364,6 +368,45 @@ describe('agent commands', () => {
 
     expect(await run('status')).toBe(0);
     expect(server.refreshes).toBe(1);
+  });
+
+  it('refreshes once when two processes find the session expired together', async () => {
+    await login();
+    const remembered = await load(server.mcp, credentials);
+    await save(server.mcp, { ...remembered, session: { ...remembered.session!, expiresAt: Date.now() - 1 } }, credentials);
+
+    expect(await Promise.all([run('status'), run('status')])).toEqual([0, 0]);
+    expect(server.refreshes).toBe(1);
+  });
+
+  it('refuses to overwrite a credentials file it cannot read', async () => {
+    await login();
+    await writeFile(credentials, '{"other": ');
+
+    await expect(save(server.mcp, {}, credentials)).rejects.toThrow('not valid JSON');
+    expect(await readFile(credentials, 'utf8')).toBe('{"other": ');
+  });
+
+  it('keeps waiting for its sign-in after a redirect with another state', async () => {
+    const callback = await listen('mine', 'https://issuer.test');
+    const stray = await fetch(`${callback.redirectUri}?state=theirs&code=x`);
+    await fetch(`${callback.redirectUri}?state=mine&code=right`);
+
+    expect(stray.status).toBe(400);
+    expect(await callback.code).toBe('right');
+  });
+
+  it('keeps polling a device sign-in through a network failure', async () => {
+    let tries = 0;
+    const fetcher = (async () => {
+      tries += 1;
+      if (tries === 1) throw new NetworkError('Could not reach the server.');
+
+      return Response.json({ access_token: 'at', token_type: 'Bearer', expires_in: 60, scope: 'mcp:read' });
+    }) as typeof fetch;
+    const pending: Pending = { clientId: 'c', deviceCode: 'd', userCode: 'u', verificationUri: 'https://x', tokenEndpoint: 'https://x/token', revocationEndpoint: null, intervalMs: 1, expiresAt: Date.now() + 60_000 };
+
+    expect((await pollDevice(pending, server.mcp, { fetcher, sleep: async () => {} }))?.accessToken).toBe('at');
   });
 
   it('says to sign in again when the refresh itself is refused', async () => {

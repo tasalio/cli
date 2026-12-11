@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 import {
@@ -45,8 +45,8 @@ export async function inject(
       continue;
     }
 
-    const read = await Promise.all([readFile(artifact.file, 'utf8'), readSized(artifact.map)]).catch((error: unknown) => error);
-    const [code, rawMap] = Array.isArray(read) ? read : ['', ''];
+    const read = await Promise.all([readChunk(artifact.file), readSized(artifact.map)]).catch((error: unknown) => error);
+    const [code, rawMap] = Array.isArray(read) ? read : [null, ''];
     // Checked before the chunk is touched: writing a snippet into a chunk whose map cannot take
     // the matching shift leaves the two out of step.
     const problem = Array.isArray(read) ? (mapDebugId(rawMap) === null && !isJsonObject(rawMap) ? 'not a JSON object' : null) : message(read);
@@ -61,7 +61,7 @@ export async function inject(
       continue;
     }
     // Bytecode (Hermes) is never edited; its id is read from its strings at upload.
-    if (code.includes('\u0000')) continue;
+    if (code === null) continue;
 
     const fromChunk = existingDebugId(code);
     const fromMap = mapDebugId(rawMap);
@@ -69,7 +69,7 @@ export async function inject(
     // the injected output would give a different id every time.
     const debugId = fromChunk ?? fromMap ?? deriveDebugId(code);
 
-    const complete = hasSnippet(code) && commentDebugId(code) === debugId;
+    const complete = hasSnippet(code, debugId) && commentDebugId(code) === debugId;
     if (complete && fromMap === debugId) {
       skipped += 1;
       continue;
@@ -77,12 +77,11 @@ export async function inject(
 
     const injection = injectCode(code, debugId);
 
-    if (injection.code !== code) {
-      await writeFile(artifact.file, injection.code, 'utf8');
-    }
-    if (fromMap !== debugId || injection.line !== null) {
-      await writeFile(artifact.map, injectIntoMap(rawMap, debugId, injection.line), 'utf8');
-    }
+    // Both prepared before either is written, and each replaced whole: an interrupted run never
+    // leaves a chunk whose map no longer lines up.
+    const map = fromMap !== debugId || injection.line !== null ? injectIntoMap(rawMap, debugId, injection.line) : null;
+    if (injection.code !== code) await replace(artifact.file, injection.code);
+    if (map !== null) await replace(artifact.map, map);
 
     if (complete) {
       // The chunk was fine; its map was filed under something else, or nothing.
@@ -105,6 +104,24 @@ export async function inject(
   }
 
   return { injected, skipped, adopted, repaired, withoutMaps, empty, invalid, warnings };
+}
+
+/** The chunk as text, or null for bytecode; a chunk that is not valid UTF-8 would be corrupted by rewriting it. */
+async function readChunk(path: string): Promise<string | null> {
+  const bytes = await readFile(path);
+  if (bytes.includes(0)) return null;
+
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('the chunk itself is not valid UTF-8');
+  }
+}
+
+async function replace(path: string, text: string): Promise<void> {
+  const temp = `${path}.${process.pid}.tmp`;
+  await writeFile(temp, text, 'utf8');
+  await rename(temp, path);
 }
 
 async function readSized(path: string): Promise<string> {
@@ -176,11 +193,12 @@ export async function audit(root: string, options: DiscoverOptions = {}): Promis
       // Not JSON: treated as carrying no id and no sources, which the counts then report.
     }
 
+    const chunkId = existingDebugId(code);
     entries.push({
       relative: artifact.relative,
-      chunkId: existingDebugId(code),
+      chunkId,
       mapId: mapDebugId(rawMap),
-      registered: hasSnippet(code),
+      registered: chunkId !== null && hasSnippet(code, chunkId),
       snippets: snippetCount(code),
       empty: isEmptyMap(rawMap),
       hasSourcesContent,

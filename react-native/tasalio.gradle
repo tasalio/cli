@@ -8,19 +8,25 @@ afterEvaluate {
             def name = bundleTask.bundleAssetName.get()
             def bundle = new File(bundleTask.jsBundleDir.get().asFile, name)
             def map = new File(bundleTask.jsSourceMapsDir.get().asFile, "${name}.map")
-            def config = android.defaultConfig
-            def release = System.getenv('TASALIO_RELEASE') ?: "${config.versionName}+${config.versionCode}"
+            // The variant's own version: a flavor or a versionNameSuffix changes what the app reports.
+            def variantName = (bundleTask.name =~ /createBundle(.+)JsAndAssets/)[0][1]
+            def config = android.applicationVariants.find { it.name.capitalize() == variantName } ?: android.defaultConfig
+            def release = System.getenv('TASALIO_RELEASE') ?: System.getenv('EXPO_PUBLIC_TASALIO_RELEASE') ?: "${config.versionName}+${config.versionCode}"
             if (System.getenv('TASALIO_DISABLE') == '1') return
             if (!map.exists()) {
                 logger.warn("[tasalio] no source map at ${map}; nothing uploaded")
                 return
             }
-            // Run from the project, not the Gradle daemon's working directory.
-            def process = new ProcessBuilder('node', tasalioCli, 'sourcemaps', 'upload', '--bundle', bundle.path,
-                    '--bundle-sourcemap', map.path, '--release', release, '--soft')
-                    .directory(rootProject.projectDir.parentFile).redirectErrorStream(true).start()
-            process.inputStream.eachLine { logger.lifecycle(it) }
-            process.waitFor()
+            try {
+                // Run from the project, not the Gradle daemon's working directory.
+                def process = new ProcessBuilder('node', tasalioCli, 'sourcemaps', 'upload', '--bundle', bundle.path,
+                        '--bundle-sourcemap', map.path, '--release', release, '--soft')
+                        .directory(rootProject.projectDir.parentFile).redirectErrorStream(true).start()
+                process.inputStream.eachLine { logger.lifecycle(it) }
+                process.waitFor()
+            } catch (IOException error) {
+                logger.warn("[tasalio] could not run node (${error.message}); nothing uploaded")
+            }
         }
     }
 }

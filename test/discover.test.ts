@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { discover, isEmptyMap } from '../src/discover.js';
@@ -32,6 +32,17 @@ describe('finding the map for a chunk', () => {
     const { artifacts } = await discover(dir);
 
     expect(artifacts).toHaveLength(1);
+    expect(artifacts[0]!.map).toBe(join(dir, 'maps/app.map'));
+  });
+
+  it('finds a named map under a relative root', async () => {
+    const dir = await fixture({
+      'js/app.js': 'x();\n//# sourceMappingURL=../maps/app.map\n',
+      'maps/app.map': MAP,
+    });
+
+    const { artifacts } = await discover(relative(process.cwd(), dir));
+
     expect(artifacts[0]!.map).toBe(join(dir, 'maps/app.map'));
   });
 

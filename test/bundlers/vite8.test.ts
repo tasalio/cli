@@ -49,7 +49,7 @@ async function run(root: string, outDir: string, withPlugin: boolean): Promise<B
       : [],
     build: {
       outDir,
-      ...(withPlugin ? {} : { sourcemap: 'hidden' as const }),
+      sourcemap: 'hidden' as const,
       rollupOptions: { input: join(root, 'src/main.ts') },
     },
   });

@@ -28,11 +28,14 @@ async function build(files: Record<string, string> = {}): Promise<string> {
 async function ingest(
   status = 201,
   error = 'boom',
-): Promise<{ host: string; requests: number; close(): Promise<void> }> {
+): Promise<{ host: string; requests: number; bodies: string[]; close(): Promise<void> }> {
   let requests = 0;
+  const bodies: string[] = [];
   const server: Server = createServer((request, response) => {
-    request.resume();
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
+      bodies.push(Buffer.concat(chunks).toString('latin1'));
       if ((request.url ?? '').endsWith('/check')) {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ stored: [] }));
@@ -50,6 +53,7 @@ async function ingest(
 
   return {
     host: `http://127.0.0.1:${port}`,
+    bodies,
     get requests() {
       return requests;
     },
@@ -559,6 +563,29 @@ describe('the Next.js post-compile hook', () => {
       expect(await readFile(join(distDir, 'static', 'chunks', 'page.js'), 'utf8')).toContain('_tasalioDebugIdIdentifier');
       expect(await readdir(join(distDir, 'static', 'chunks'))).toEqual(['page.js']);
       expect((await readdir(join(distDir, 'server'))).sort()).toEqual(['route.js', 'route.js.map']);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('puts basePath on the browser chunks\' URLs only', async () => {
+    const { tasalioNext } = await import('../src/bundler/next.js');
+    const distDir = await mkdtemp(join(tmpdir(), 'tasalio-next-'));
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(join(distDir, 'static'), { recursive: true });
+    await mkdir(join(distDir, 'server'), { recursive: true });
+    await writeFile(join(distDir, 'static', 'page.js'), 'x();\n//# sourceMappingURL=page.js.map\n');
+    await writeFile(join(distDir, 'static', 'page.js.map'), MAP);
+    await writeFile(join(distDir, 'server', 'route.js'), 'y();\n//# sourceMappingURL=route.js.map\n');
+    await writeFile(join(distDir, 'server', 'route.js.map'), MAP);
+    const server = await ingest();
+
+    try {
+      await tasalioNext({ host: server.host, key: 'tsl_sk_cli', release: 'r1', silent: true, basePath: '/app' })({ distDir });
+      const sent = server.bodies.join('\n');
+
+      expect(sent).toContain('~/app/_next/static/page.js');
+      expect(sent).toContain('~/.next/server/route.js');
     } finally {
       await server.close();
     }

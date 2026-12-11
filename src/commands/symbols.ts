@@ -26,8 +26,7 @@ export async function uploadSymbols(paths: readonly string[], options: UploadOpt
     items.push({ file, entry: { name: basename(file), url: basename(file), debugId: '', bytes, sha256: '', injected: false } });
   }
 
-  const perRequest = limits?.maxSymbolFilesPerRequest ?? MAX_SYMBOL_FILES;
-  const groups = batch(items, limits).flatMap((group) => Array.from({ length: Math.ceil(group.length / perRequest) }, (_, at) => group.slice(at * perRequest, (at + 1) * perRequest)));
+  const groups = batch(items, limits, limits?.maxSymbolFilesPerRequest ?? MAX_SYMBOL_FILES);
   const total = { stored: 0, duplicates: 0, evicted: 0 };
 
   for (const group of groups) {

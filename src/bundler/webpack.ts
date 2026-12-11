@@ -16,12 +16,13 @@ interface SourceLibrary {
 
 interface Compilation {
   hooks: {
-    processAssets: {
+    // Absent before webpack 5.
+    processAssets?: {
       tap(options: { name: string; stage: number }, fn: (assets: Record<string, Asset>) => void): void;
     };
   };
   updateAsset(name: string, source: unknown): void;
-  getAsset(name: string): { source: Asset } | undefined;
+  getAsset(name: string): { source: Asset; info?: { related?: { sourceMap?: string | string[] } } } | undefined;
 }
 
 interface Asset {
@@ -44,9 +45,16 @@ export class TasalioWebpackPlugin {
       (compiler.webpack?.Compilation?.PROCESS_ASSETS_STAGE_OPTIMIZE_HASH ?? STAGE_OPTIMIZE_HASH) - 1;
     const run = session(this.options);
 
+    let told = false;
     compiler.hooks.thisCompilation.tap(NAME, (compilation) => {
+      if (!stamping) return;
+      if (compilation.hooks.processAssets === undefined) {
+        if (!told) console.warn('[tasalio] Debug ids need webpack 5; the chunks were not stamped, so maps match by release and URL only.');
+        told = true;
+
+        return;
+      }
       compilation.hooks.processAssets.tap({ name: NAME, stage }, (assets) => {
-        if (!stamping) return;
 
         const write = (name: string, value: string): void => {
           // `RawSource` is reached through the compiler rather than imported, so this file has no
@@ -70,7 +78,8 @@ export class TasalioWebpackPlugin {
           // The map is corrected in the same stage, from the same bytes. Skipping it leaves every
           // line one out of step, which is worse than no map: the frame resolves, to the wrong
           // line, and nobody doubts a source map that answered.
-          const mapName = mapAssetOf(name, code, assets);
+          const related = asset.info?.related?.sourceMap;
+          const mapName = (Array.isArray(related) ? related[0] : related) ?? mapAssetOf(name, code, assets);
           if (mapName === null) continue;
 
           const map = compilation.getAsset(mapName);

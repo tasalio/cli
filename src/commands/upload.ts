@@ -12,7 +12,6 @@ import {
   preflight,
   send,
   UploadError,
-  type Limits,
   type UploadEntry,
   type UploadOptions,
 } from '../upload.js';
@@ -33,7 +32,6 @@ export interface UploadSummary {
   readonly injected: number;
   readonly uninjected: number;
   readonly warnings: string[];
-  readonly limits?: Limits | null;
 }
 
 export interface UploadCommandOptions extends UploadOptions, DiscoverOptions {
@@ -280,7 +278,7 @@ async function run(
 
       return result.stored;
     } catch (error) {
-      if (!(error instanceof UploadError && error.status === 413 && error.code !== 'quota_exceeded')) throw error;
+      if (!(error instanceof UploadError && error.status === 413)) throw error;
       if (group.length === 1) {
         refused += 1;
         warn(`WARNING: ${group[0]!.entry.name} (${mb(group[0]!.entry.bytes)}) is too large for this server, which answered 413 — skipped.`);

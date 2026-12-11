@@ -1,7 +1,7 @@
-import { CliError, kindOfStatus, type Kind } from '../errors.js';
+import { CliError, kindOfStatus } from '../errors.js';
 import { bounded } from './net.js';
 import { OAuthError, refresh } from './oauth.js';
-import { load, save, type Session } from './store.js';
+import { load, locked, save, type Session } from './store.js';
 
 export const DEFAULT_MCP_URL = 'https://mcp.tasalio.com/mcp';
 const PROTOCOL_VERSION = '2025-06-18';
@@ -18,12 +18,6 @@ export interface Tool {
 export interface ToolResult {
   readonly text: string;
   readonly isError: boolean;
-}
-
-export class McpError extends CliError {
-  constructor(message: string, kind: Kind = 'failed', hint?: string) {
-    super(message, kind, hint);
-  }
 }
 
 type Fetch = typeof fetch;
@@ -43,7 +37,7 @@ export class McpClient {
     if (token !== '') return new McpClient(url, null, fetcher, credentials, token);
 
     const { session } = await load(url, credentials);
-    if (session === undefined) throw new McpError(`Not signed in to ${url}.`, 'auth', 'Run: tasalio login (or set TASALIO_TOKEN)');
+    if (session === undefined) throw new CliError(`Not signed in to ${url}.`, 'auth', 'Run: tasalio login (or set TASALIO_TOKEN)');
 
     return new McpClient(url, session, fetcher, credentials);
   }
@@ -51,9 +45,19 @@ export class McpClient {
   private async fresh(force = false): Promise<void> {
     if (this.session === null || (!force && this.session.expiresAt - EARLY_MS > Date.now())) return;
 
-    this.session = await refresh(this.session, this.url, this.fetcher);
-    const remembered = await load(this.url, this.credentials);
-    await save(this.url, { ...remembered, clientId: this.session.clientId, session: this.session }, this.credentials);
+    const used = this.session;
+    // A refresh token is single-use: a second process refreshing with it revokes the whole grant.
+    await locked(async () => {
+      const remembered = await load(this.url, this.credentials);
+      const stored = remembered.session;
+      if (stored !== undefined && stored.accessToken !== used.accessToken && stored.expiresAt - EARLY_MS > Date.now()) {
+        this.session = stored;
+
+        return;
+      }
+      this.session = await refresh(stored ?? used, this.url, this.fetcher);
+      await save(this.url, { ...remembered, clientId: this.session.clientId, session: this.session }, this.credentials);
+    }, this.credentials);
   }
 
   async request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -76,12 +80,12 @@ export class McpClient {
       try {
         await this.fresh(true);
       } catch (error) {
-        throw error instanceof OAuthError ? new McpError(error.message, 'auth', 'Run: tasalio login') : error;
+        throw error instanceof OAuthError ? new CliError(error.message, 'auth', 'Run: tasalio login') : error;
       }
       response = await send();
     }
     if (response.status === 401) {
-      throw new McpError(
+      throw new CliError(
         this.token === undefined ? 'The server refused this session.' : 'The server refused TASALIO_TOKEN.',
         'auth',
         this.token === undefined ? 'Run: tasalio login' : 'Mint a new agent token, or unset TASALIO_TOKEN and run tasalio login.',
@@ -94,10 +98,10 @@ export class McpClient {
     try {
       body = JSON.parse(text) as Envelope;
     } catch {
-      throw new McpError(`${this.url} answered ${response.status} with something that is not JSON.`, kindOfStatus(response.status));
+      throw new CliError(`${this.url} answered ${response.status} with something that is not JSON.`, kindOfStatus(response.status));
     }
-    if (body.error !== undefined) throw new McpError(body.error.message ?? 'The server returned an error.', kindOfStatus(response.status));
-    if (!response.ok || body.result === undefined) throw new McpError(`${this.url} answered ${response.status}.`, kindOfStatus(response.status));
+    if (body.error !== undefined) throw new CliError(body.error.message ?? 'The server returned an error.', kindOfStatus(response.status));
+    if (!response.ok || body.result === undefined) throw new CliError(`${this.url} answered ${response.status}.`, kindOfStatus(response.status));
 
     return body.result;
   }

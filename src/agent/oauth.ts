@@ -151,10 +151,13 @@ export async function listen(state: string, issuer: string, timeoutMs = 5 * 60_0
       settle?.reject(new OAuthError(message));
     };
 
+    // Someone else's redirect is refused without ending this sign-in, which is still waiting for its own.
+    if (url.searchParams.get('state') !== state) {
+      response.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGE('Sign-in did not finish', 'The response did not match this sign-in.'));
+      return;
+    }
     const error = url.searchParams.get('error');
     if (error !== null) return fail(url.searchParams.get('error_description') ?? error);
-    // A redirect with someone else's state is not ours to accept, however it got here.
-    if (url.searchParams.get('state') !== state) return fail('The response did not match this sign-in. Run tasalio login again.');
     // RFC 9207: when the server names itself, it must be the one we asked.
     const iss = url.searchParams.get('iss');
     if (iss !== null && iss.replace(/\/$/, '') !== issuer.replace(/\/$/, '')) return fail('The response came from a different server.');
@@ -334,7 +337,7 @@ export async function startDevice(
 export async function pollDevice(
   pending: Pending,
   resource: string,
-  options: { fetcher?: Fetch; once?: boolean; sleep?: (ms: number) => Promise<void> } = {},
+  options: { fetcher?: Fetch; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<Session | null> {
   const fetcher = options.fetcher ?? bounded();
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -354,9 +357,9 @@ export async function pollDevice(
 
       return toSession(body, pending.clientId, { token: pending.tokenEndpoint, revocation: pending.revocationEndpoint }, null);
     } catch (error) {
-      if (!(error instanceof OAuthError) || !['authorization_pending', 'slow_down'].includes(error.code)) throw error;
-      if (error.code === 'slow_down') interval += 5000;
-      if (options.once === true) return null;
+      const waiting = error instanceof NetworkError || (error instanceof OAuthError && ['authorization_pending', 'slow_down'].includes(error.code));
+      if (!waiting) throw error;
+      if (error instanceof OAuthError && error.code === 'slow_down') interval += 5000;
     }
     await sleep(interval);
   }

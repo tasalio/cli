@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { tasalioSerializer, withTasalioMetro } from '../src/bundler/metro.js';
@@ -26,6 +29,23 @@ describe('the Metro serializer', () => {
     expect(out.code).not.toContain('placeholder');
     expect(out.code.trimEnd().endsWith(`//# debugId=${id}\n//# sourceMappingURL=index.bundle.map`)).toBe(true);
     expect(JSON.parse(out.map)).toMatchObject({ debugId: id, mappings: ';;AAAA' });
+  });
+
+  it('maps the premodule too when the serializer returns a bare string', async () => {
+    const app = await mkdtemp(join(tmpdir(), 'tasalio-metro-'));
+    const serializers = join(app, 'node_modules/metro/src/DeltaBundler/Serializers');
+    await mkdir(serializers, { recursive: true });
+    await writeFile(join(app, 'package.json'), '{}');
+    await writeFile(join(serializers, 'sourceMapString.js'), 'module.exports = (modules) => JSON.stringify({ version: 3, sources: modules.map((m) => m.path), mappings: "" });');
+    const cwd = process.cwd();
+    process.chdir(app);
+    try {
+      const out = (await tasalioSerializer(async (...args) => ((await fake()(...args)) as { code: string }).code)('i', [prelude], graph(), { createModuleId: () => 0 })) as { code: string; map: string };
+
+      expect(JSON.parse(out.map)).toMatchObject({ sources: ['__prelude__', '__tasalio_debug_id__'], debugId: existingDebugId(out.code) });
+    } finally {
+      process.chdir(cwd);
+    }
   });
 
   it('gives the same bundle the same id', async () => {

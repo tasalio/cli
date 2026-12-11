@@ -4,7 +4,11 @@ type Check = (match: string, groups: readonly string[], at: number, text: string
 
 /** The contract's `checks`, which it gives in words. */
 const CHECKS: Record<string, Check> = {
-  credential: (_match, groups) => /[0-9._~+/=-]/.test(groups[1] ?? ''),
+  credential: (_match, groups) => {
+    const value = groups[1] ?? '';
+
+    return /[0-9._~+/=-]/.test(value) || (/[A-Z]/.test(value.slice(1)) && /[a-z]/.test(value));
+  },
   luhn: (match, _groups, at, text) => {
     if (/\d\.$/.test(text.slice(0, at)) || /^\.\d/.test(text.slice(at + match.length))) return false;
     const digits = match.replace(/\D/g, '');

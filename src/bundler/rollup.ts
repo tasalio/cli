@@ -13,11 +13,11 @@ export interface RollupPlugin {
   outputOptions(this: unknown, options: Record<string, unknown>): Record<string, unknown> | null;
   renderChunk: {
     order: 'post';
-    handler(this: unknown, code: string, chunk: unknown): { code: string; map: null } | null;
+    handler(this: unknown, code: string, chunk: unknown, output: unknown): { code: string; map: null } | null;
   };
   generateBundle: {
     order: 'pre';
-    handler(options: unknown, bundle: Record<string, unknown>): void;
+    handler(output: unknown, bundle: Record<string, unknown>): void;
   };
   writeBundle: {
     sequential: true;
@@ -79,6 +79,16 @@ export function fillPlaceholders(bundle: Record<string, unknown>, tracked: Map<s
     chunk.code = chunk.code.split(PLACEHOLDER).join(debugId);
     tracked.set(keyOf(chunk), { debugId, line: null });
   }
+}
+
+/** The stamps of one output: two outputs of one build render chunks of the same name. */
+export function trackedFor(outputs: Map<string, Map<string, ChunkStamp>>, output: unknown): Map<string, ChunkStamp> {
+  const { dir, file, format } = (output ?? {}) as { dir?: unknown; file?: unknown; format?: unknown };
+  const key = JSON.stringify([dir, file, format]);
+  let tracked = outputs.get(key);
+  if (tracked === undefined) outputs.set(key, (tracked = new Map()));
+
+  return tracked;
 }
 
 function keyOf(chunk: ChunkShape): string {
@@ -173,7 +183,7 @@ export async function writeMaps(
 export function tasalioRollup(options: BundlerOptions = {}): RollupPlugin {
   if (disabled(options)) return inert();
 
-  const tracked = new Map<string, ChunkStamp>();
+  const outputs = new Map<string, Map<string, ChunkStamp>>();
   const repaired = new Set<string>();
   const stamping = options.injectDebugIds !== false;
   const run = session(options);
@@ -184,7 +194,7 @@ export function tasalioRollup(options: BundlerOptions = {}): RollupPlugin {
     buildStart() {
       // A watch rebuild rewrites every file, so last build's bookkeeping would suppress this
       // build's repairs.
-      tracked.clear();
+      outputs.clear();
       repaired.clear();
     },
 
@@ -194,14 +204,15 @@ export function tasalioRollup(options: BundlerOptions = {}): RollupPlugin {
 
     renderChunk: {
       order: 'post',
-      handler(this: unknown, code: string, chunk: unknown) {
-        return stamping ? stampChunk(code, chunk, tracked, this) : null;
+      handler(this: unknown, code: string, chunk: unknown, output: unknown) {
+        return stamping ? stampChunk(code, chunk, trackedFor(outputs, output), this) : null;
       },
     },
 
     generateBundle: {
       order: 'pre',
-      handler(_options: unknown, bundle: Record<string, unknown>) {
+      handler(output: unknown, bundle: Record<string, unknown>) {
+        const tracked = trackedFor(outputs, output);
         fillPlaceholders(bundle, tracked);
         repairChunks(bundle, tracked);
       },
@@ -215,7 +226,7 @@ export function tasalioRollup(options: BundlerOptions = {}): RollupPlugin {
         const dir = outputDir(output);
         if (dir === '') return;
 
-        await writeMaps(dir, bundle, tracked, repaired);
+        await writeMaps(dir, bundle, trackedFor(outputs, output), repaired);
         await run.upload(dir, isWatching(this));
         // Deleting here rather than only in `closeBundle`, because `closeBundle` fires only when the
         // caller closes the bundle — Vite and the Rollup CLI do, `rollup.rollup().write()` does not.

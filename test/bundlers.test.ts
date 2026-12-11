@@ -129,6 +129,18 @@ describe('the bundler plugins', () => {
     60_000,
   );
 
+  it('files each output\'s map under that output\'s own id when their hooks interleave', () => {
+    const plugin = tasalioRollup({ uploadSourcemaps: false, silent: true });
+    const es = { dir: '/out/es', format: 'es' };
+    const cjs = { dir: '/out/cjs', format: 'cjs' };
+    const a = plugin.renderChunk.handler.call({}, 'a();\n', { fileName: 'main.js' }, es)!;
+    plugin.renderChunk.handler.call({}, 'b();\n', { fileName: 'main.js' }, cjs);
+    const chunk = { type: 'chunk', fileName: 'main.js', code: a.code, map: { mappings: 'AAAA' } as Record<string, unknown> };
+    plugin.generateBundle.handler(es, { 'main.js': chunk });
+
+    expect(chunk.map['debugId']).toBe(existingDebugId(a.code));
+  });
+
   it(
     'leaves a rollup map exactly one line out of step, and registers the id when the chunk runs',
     async () => {
@@ -183,6 +195,27 @@ describe('the bundler plugins', () => {
         sourcemap: true,
         metafile: true,
         outdir: join(root, 'dist'),
+        plugins: [tasalioEsbuild({ uploadSourcemaps: false, silent: true })],
+      });
+
+      expectStamped(await scripts(join(root, 'dist')));
+    },
+    60_000,
+  );
+
+  it(
+    'stamps an esbuild build run from elsewhere, with no metafile asked for',
+    async () => {
+      const root = await project();
+      const esbuild = await import('esbuild');
+
+      await esbuild.build({
+        absWorkingDir: root,
+        entryPoints: ['src/main.js'],
+        bundle: true,
+        format: 'esm',
+        sourcemap: true,
+        outdir: 'dist',
         plugins: [tasalioEsbuild({ uploadSourcemaps: false, silent: true })],
       });
 

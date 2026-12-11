@@ -10,7 +10,7 @@ export SOURCEMAP_FILE="${SOURCEMAP_FILE:-$DERIVED_FILE_DIR/main.jsbundle.map}"
 
 case "$CONFIGURATION" in *Debug*) exit 0 ;; esac
 [ "$TASALIO_DISABLE" = "1" ] && exit 0
-RELEASE="${TASALIO_RELEASE:-$MARKETING_VERSION+$CURRENT_PROJECT_VERSION}"
+RELEASE="${TASALIO_RELEASE:-${EXPO_PUBLIC_TASALIO_RELEASE:-$MARKETING_VERSION+$CURRENT_PROJECT_VERSION}}"
 if [ "$RELEASE" = "+" ] || [ ! -f "$SOURCEMAP_FILE" ]; then
   echo "warning: [tasalio] no release (MARKETING_VERSION, CURRENT_PROJECT_VERSION) or no source map at $SOURCEMAP_FILE; nothing uploaded"
   exit 0

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -35,7 +35,7 @@ interface Captured {
  * retry test count the pre-flight as an attempt.
  */
 async function withServer(
-  reply: (captured: Captured) => { status: number; body: unknown },
+  reply: (captured: Captured) => { status: number; body: unknown; headers?: Record<string, string> },
   run: (host: string, captured: Captured[]) => Promise<void>,
   heldHashes: readonly string[] = [],
 ): Promise<void> {
@@ -61,8 +61,8 @@ async function withServer(
         );
         seen.push(captured);
 
-        const { status, body } = reply(captured);
-        response.writeHead(status, { 'content-type': 'application/json' });
+        const { status, body, headers } = reply(captured);
+        response.writeHead(status, { 'content-type': 'application/json', ...headers });
         response.end(JSON.stringify(body));
       });
     });
@@ -484,26 +484,6 @@ describe('rejections are actionable', () => {
     );
   });
 
-  it('reports a full quota as a plan limit, not a stack trace', async () => {
-    await withServer(
-      () => ({
-        status: 413,
-        body: { error: 'quota_exceeded', quota_bytes: 52_428_800, used_bytes: 52_000_000 },
-      }),
-      async (host) => {
-        const error = await upload(
-          await dir(),
-          { host, key: 'k', release: 'r', urlPrefix: '~/', dryRun: false },
-          silent,
-        ).catch((e: unknown) => e as UploadError);
-
-        expect(error).toBeInstanceOf(UploadError);
-        expect((error as UploadError).message).toContain('50.0 MB');
-        expect((error as UploadError).hint).toContain('upgrade');
-      },
-    );
-  });
-
   it('names the key as the problem on a 401', async () => {
     await withServer(
       () => ({ status: 401, body: { error: 'invalid_api_key' } }),
@@ -630,7 +610,7 @@ describe('a transient failure', () => {
         calls += 1;
 
         return calls === 1
-          ? { status: 503, body: { error: 'storage_unavailable' } }
+          ? { status: 503, body: { error: 'storage_unavailable' }, headers: { 'retry-after': '1' } }
           : { status: 201, body: { stored: 1, artifacts: [] } };
       },
       async (host) => {
@@ -684,17 +664,6 @@ describe('one bad file in a build', () => {
         expect(seen.filter((c) => c.files.length === 1 && c.urls[0] !== '~/c3.js').map((c) => c.urls[0]).sort()).toEqual(['~/c0.js', '~/c1.js', '~/c2.js']);
         expect(summary).toMatchObject({ uploaded: 3, stored: 3, oversized: 1 });
         expect(warnings.join('\n')).toContain('c3.js.map');
-      },
-    );
-  });
-
-  it('does not split a quota refusal, which no smaller batch fixes', async () => {
-    await withServer(
-      () => ({ status: 413, body: { error: 'quota_exceeded', quota_bytes: 1, used_bytes: 1 } }),
-      async (host, seen) => {
-        const dir = await fixture({ ...chunk(0), ...chunk(1) });
-        await expect(upload(dir, { host, key: 'k', release: 'r1', urlPrefix: '~/', dryRun: false }, silent)).rejects.toMatchObject({ code: 'quota_exceeded' });
-        expect(seen).toHaveLength(1);
       },
     );
   });
@@ -781,5 +750,14 @@ describe('stamping after the build', () => {
 
     expect(result.warnings.join('\n')).toMatch(/ngsw\.json holds Angular's service worker hashes/);
     expect(result.warnings.join('\n')).toMatch(/index\.html holds subresource integrity hashes/);
+  });
+
+  it('leaves a chunk that is not valid UTF-8 as it was', async () => {
+    const dir = await fixture({ 'app.js.map': '{"version":3,"sources":["a.ts"],"mappings":"AAAA"}' });
+    const bytes = Buffer.concat([Buffer.from('x("'), Buffer.from([0xff, 0xfe]), Buffer.from('")\n//# sourceMappingURL=app.js.map')]);
+    await writeFile(join(dir, 'app.js'), bytes);
+
+    expect((await inject(dir, silent)).invalid).toBe(1);
+    expect(await readFile(join(dir, 'app.js'))).toEqual(bytes);
   });
 });

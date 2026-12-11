@@ -127,6 +127,47 @@ describe('the webpack plugin', () => {
   );
 
   it(
+    'stamps the map webpack names as the chunk\'s, wherever sourceMapFilename puts it',
+    async () => {
+      const root = await project();
+      const { default: webpack } = await import('webpack');
+
+      await new Promise<void>((resolve, reject) => {
+        webpack(
+          {
+            mode: 'production',
+            entry: join(root, 'src/main.js'),
+            devtool: 'hidden-source-map',
+            output: { path: join(root, 'dist'), filename: 'main.js', sourceMapFilename: 'maps/[file].map' },
+            plugins: [new tasalioWebpack({ uploadSourcemaps: false, silent: true })],
+          },
+          (error, stats) => {
+            if (error) return reject(error);
+            if (stats?.hasErrors() === true) return reject(new Error(stats.toString()));
+            resolve();
+          },
+        );
+      });
+
+      const id = existingDebugId(await readFile(join(root, 'dist/main.js'), 'utf8'));
+      expect(JSON.parse(await readFile(join(root, 'dist/maps/main.js.map'), 'utf8')).debugId).toBe(id);
+    },
+    120_000,
+  );
+
+  it('warns instead of failing under webpack 4, which has no processAssets', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let compile: ((compilation: unknown) => void) | undefined;
+    new tasalioWebpack({ uploadSourcemaps: false }).apply({
+      hooks: { thisCompilation: { tap: (_: string, fn: never) => void (compile = fn) }, afterEmit: { tapPromise: () => {} } },
+      options: {},
+    } as never);
+
+    expect(() => compile!({ hooks: {} })).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('webpack 5'));
+  });
+
+  it(
     'gives webpack a filename whose hash still describes the file',
     async () => {
       const root = await project();

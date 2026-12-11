@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
-import { hostname } from 'node:os';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { hostname, tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { DEFAULT_MCP_URL, McpClient, McpError, type Tool } from '../agent/mcp.js';
+import { DEFAULT_MCP_URL, McpClient, type Tool } from '../agent/mcp.js';
 import { bounded, REQUEST_TIMEOUT_MS } from '../agent/net.js';
 import {
   authorizeUrl,
@@ -146,7 +147,7 @@ function withProject(ctx: Context, args: Record<string, unknown>): Record<string
 async function callTool(ctx: Context, name: string, args: Record<string, unknown>): Promise<number> {
   const result = await (await client(ctx)).call(name, args);
   ctx.out.emit({ type: 'tool', name, ok: !result.isError, text: result.text });
-  if (result.isError) throw new McpError(result.text);
+  if (result.isError) throw new CliError(result.text);
   ctx.out.say(result.text);
 
   return 0;
@@ -363,7 +364,19 @@ async function authStatus(ctx: Context): Promise<number> {
 const DESTINATIONS: Record<string, (name: string, value: string, ctx: Context) => Promise<string>> = {
   gh: (name, value, ctx) => pipe(['gh', 'secret', 'set', name], value, ctx),
   vercel: (name, value, ctx) => pipe(['vercel', 'env', 'add', name, text(ctx, 'environment') ?? 'production'], value, ctx),
-  netlify: (name, value, ctx) => pipe(['netlify', 'env:set', name, value, '--secret'], '', ctx),
+  // `env:set` takes the value only as an argument, where every process on the machine can read it.
+  netlify: async (name, value, ctx) => {
+    const dir = await mkdtemp(join(tmpdir(), 'tasalio-'));
+    try {
+      const file = join(dir, '.env');
+      await writeFile(file, `${name}=${value}\n`, { mode: 0o600 });
+      await pipe(['netlify', 'env:import', file], '', ctx);
+
+      return await pipe(['netlify', 'env:set', name, '--secret'], '', ctx);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
   fly: (name, value, ctx) => pipe(['fly', 'secrets', 'import'], `${name}=${value}\n`, ctx),
   'env-file': async (name, value, ctx) => {
     const path = text(ctx, 'file') ?? '.env';
@@ -403,7 +416,7 @@ async function createKey(ctx: Context, scope: string): Promise<number> {
   }
 
   const result = await (await client(ctx)).call('create_api_key', withProject(ctx, { scope, label: text(ctx, 'label') ?? `${to} (tasalio CLI)` }));
-  if (result.isError) throw new McpError(result.text);
+  if (result.isError) throw new CliError(result.text);
   const key = keyLine(result.text);
   if (key === null) throw new CliError('The server did not return a key.');
 

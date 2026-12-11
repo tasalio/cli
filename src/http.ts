@@ -279,11 +279,19 @@ function describe(error: unknown): string {
   return typeof code === 'string' && !detail.includes(code) ? `${detail} (${code})` : detail;
 }
 
-export function backoffMs(attempt: number, retryAfter?: string | null): number {
-  const header = Number(retryAfter ?? 0);
-  if (Number.isFinite(header) && header > 0) return Math.min(60_000, header * 1000);
+/** SPEC §15: `Retry-After` (seconds or an HTTP date) is the floor, and a 408 or 503 without one waits 10 s. */
+export function backoffMs(attempt: number, retryAfter?: string | null, status = 0): number {
+  const local = Math.min(10_000, 1_000 * 2 ** attempt) + Math.floor(Math.random() * 250);
+  const floor = retryAfterMs(retryAfter ?? '') ?? (status === 408 || status === 503 ? 10_000 : 0);
 
-  return Math.min(10_000, 1_000 * 2 ** attempt) + Math.floor(Math.random() * 250);
+  return Math.min(60_000, Math.max(floor, local));
+}
+
+function retryAfterMs(value: string): number | null {
+  const seconds = Number(value);
+  const ms = value.trim() === '' ? NaN : Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+
+  return ms > 0 ? ms : null;
 }
 
 export function timeoutFor(bytes: number, base: number): number {

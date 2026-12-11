@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Implements SDK spec 1.6.0.
+
+### Fixes
+
+- An upload of more than 100 maps is split by the `maxFilesPerRequest` the server reports (100 when it reports none), and an upload fails when the server keeps fewer files than were sent, or answers a 2xx that is not ingest's reply. Pre-flight hashes go in requests of 5,000.
+- The Vite plugin turns source maps on only for a build whose maps it will delete: with uploading off, in watch mode or under `NODE_ENV=development` it no longer leaves maps in the output.
+- A chunk's debug id is read from its trailing `//# debugId=` comment only, so a stamped library bundled into the chunk no longer gives the chunk its id. `sourcemaps inject` leaves a chunk that is not valid UTF-8 alone, and replaces each chunk and map whole.
+- A relative directory finds maps a chunk names in `sourceMappingURL`. A `file:///` source keeps its leading `/`.
+- `Retry-After` is read as seconds or an HTTP date, and a `408` or `503` without one waits 10 s.
+- Agents: a credentials file that cannot be read is no longer replaced with an empty one; two processes refreshing one session no longer revoke it; a sign-in redirect with another state is refused without ending the sign-in; device sign-in keeps polling through a network failure; `keys create --to netlify` no longer passes the key in the command line.
+- Next.js: `basePath` prefixes the browser maps' URLs, not the server maps'. Rollup and Vite: two outputs of one build no longer swap ids. webpack: the map webpack names for a chunk (`sourceMapFilename`) is stamped, and webpack 4 gets a warning instead of a crash. esbuild: output paths resolve against `absWorkingDir`, and the plugin turns `metafile` on itself. Metro: a serializer that returns a string keeps the debug-id line in the map.
+- React Native: the Gradle script reads the variant's version and never fails the build when `node` cannot run; both scripts fall back to `EXPO_PUBLIC_TASALIO_RELEASE`.
+
 ## 0.7.0
 
 ### Behaviour

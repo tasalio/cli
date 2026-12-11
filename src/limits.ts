@@ -15,6 +15,10 @@ export const MAX_SYMBOL_FILE_BYTES = 67_108_864;
 
 export const MAX_SYMBOL_FILES = 4;
 
+export const MAX_FILES = 100;
+
+export const MAX_HASHES = 5_000;
+
 export const REQUIRED_SCOPE = 'cli';
 
 export const DEFAULT_HOST = 'https://in.tasalio.com';

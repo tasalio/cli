@@ -29,7 +29,9 @@ const SOURCE_MAPPING_COMMENT = /^\/\/[#@] sourceMappingURL=(.*)$/gm;
 
 const TAIL_BYTES = 65_536;
 
-export async function discover(root: string, options: DiscoverOptions = {}): Promise<Discovery> {
+export async function discover(given: string, options: DiscoverOptions = {}): Promise<Discovery> {
+  // Absolute, or a relative root's files never equal the absolute map paths `locate` resolves.
+  const root = resolve(given);
   const warnings: string[] = [];
   const files = await walk(root, new Set());
   const script = extensionMatcher(options.extensions);
@@ -205,10 +207,6 @@ function extensionMatcher(extensions: readonly string[] = DEFAULT_EXTENSIONS): R
   if (cleaned.length === 0) return new RegExp(`\\.(?:${DEFAULT_EXTENSIONS.join('|')})$`);
 
   return new RegExp(`\\.(?:${cleaned.join('|')})$`);
-}
-
-export async function sizeOf(path: string): Promise<number> {
-  return (await stat(path)).size;
 }
 
 export function isEmptyMap(mapJson: string): boolean {

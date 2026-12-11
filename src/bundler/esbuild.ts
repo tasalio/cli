@@ -12,6 +12,7 @@ interface BuildResult {
 
 interface Build {
   initialOptions: {
+    absWorkingDir?: string;
     metafile?: boolean;
     outdir?: string;
     outfile?: string;
@@ -37,6 +38,9 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
 
     setup(build: Build): void {
       const run = session(options);
+      // The output list; its paths are relative to absWorkingDir.
+      build.initialOptions.metafile = true;
+      const base = build.initialOptions.absWorkingDir ?? process.cwd();
       let warnedAboutHash = false;
       let builds = 0;
 
@@ -52,11 +56,7 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
           return;
         }
 
-        if (result.metafile === undefined) {
-          console.warn('[tasalio] esbuild needs `metafile: true` to find its output; skipping');
-
-          return;
-        }
+        if (result.metafile === undefined) return;
 
         if (!warnedAboutHash && hashed(build.initialOptions)) {
           warnedAboutHash = true;
@@ -66,8 +66,9 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
           );
         }
 
-        for (const file of stamping ? Object.keys(result.metafile.outputs) : []) {
-          if (!isScript(file)) continue;
+        for (const output of stamping ? Object.keys(result.metafile.outputs) : []) {
+          if (!isScript(output)) continue;
+          const file = resolve(base, output);
 
           try {
             const code = await readFile(file, 'utf8');
@@ -92,8 +93,9 @@ export function tasalioEsbuild(options: BundlerOptions = {}): EsbuildPlugin {
         }
 
         const outfile = build.initialOptions.outfile;
-        const dir = build.initialOptions.outdir ?? (outfile === undefined || outfile === '' ? '' : dirname(outfile));
-        if (dir === '') return;
+        const out = build.initialOptions.outdir ?? (outfile === undefined || outfile === '' ? '' : dirname(outfile));
+        if (out === '') return;
+        const dir = resolve(base, out);
 
         // A second build from the same setup is a watch or serve rebuild.
         await run.upload(dir, builds > 1);

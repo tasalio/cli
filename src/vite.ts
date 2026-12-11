@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 
 import { detectRelease, disabled, session, type BundlerOptions, type Session } from './bundler/core.js';
-import { fillPlaceholders, isRolldown, isWatching, repairChunks, stampChunk, withBanner, writeMaps, type ChunkStamp } from './bundler/rollup.js';
+import { fillPlaceholders, isRolldown, isWatching, repairChunks, stampChunk, trackedFor, withBanner, writeMaps, type ChunkStamp } from './bundler/rollup.js';
 
 export interface VitePlugin {
   name: string;
@@ -14,16 +14,16 @@ export interface VitePlugin {
   outputOptions(this: unknown, options: Record<string, unknown>): Record<string, unknown> | null;
   renderChunk: {
     order: 'post';
-    handler(this: unknown, code: string, chunk: unknown): { code: string; map: null } | null;
+    handler(this: unknown, code: string, chunk: unknown, output: unknown): { code: string; map: null } | null;
   };
-  generateBundle: { order: 'pre'; handler(options: unknown, bundle: Record<string, unknown>): void };
+  generateBundle: { order: 'pre'; handler(output: unknown, bundle: Record<string, unknown>): void };
   writeBundle: { sequential: true; order: 'post'; handler(this: unknown, options: unknown, bundle: Record<string, unknown>): Promise<void> };
   closeBundle(): Promise<void>;
 }
 
 interface UserConfigShape {
   root?: string | undefined;
-  build?: { sourcemap?: unknown } | undefined;
+  build?: { sourcemap?: unknown; watch?: unknown } | undefined;
 }
 
 interface ResolvedConfigShape {
@@ -44,7 +44,7 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
   let outDir = '';
   let base = '/';
   let building = false;
-  const tracked = new Map<string, ChunkStamp>();
+  const outputs = new Map<string, Map<string, ChunkStamp>>();
   const repaired = new Set<string>();
   let run: Session | null = null;
 
@@ -94,8 +94,10 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
       // 'hidden': maps exist for the upload, chunks carry no sourceMappingURL comment. Forced over
       // an explicit `true` only while the maps are being deleted afterwards — a comment pointing at
       // a file that is about to be removed is a 404 in every devtools session. Keep the maps
-      // (`deleteSourcemapsAfterUpload: false`) and `true` is left exactly as configured.
-      if (chosen === undefined || (chosen === true && deleting)) {
+      // (`deleteSourcemapsAfterUpload: false`) and `true` is left exactly as configured. Never
+      // forced for a build the session skips, which would leave maps it made in the output.
+      const skipped = Boolean(userConfig.build?.watch) || { ...process.env, ...env }['NODE_ENV'] === 'development';
+      if (!skipped && (chosen === undefined ? options.uploadSourcemaps !== false : chosen === true && deleting)) {
         return { define, build: { sourcemap: 'hidden' as const } };
       }
 
@@ -116,7 +118,7 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
     buildStart() {
       if (!building) return;
 
-      tracked.clear();
+      outputs.clear();
       repaired.clear();
       if (options.release === undefined && (env['TASALIO_RELEASE'] ?? '') === '') {
         release = detectRelease({ ...process.env, ...env });
@@ -130,18 +132,19 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
 
     renderChunk: {
       order: 'post',
-      handler(this: unknown, code: string, chunk: unknown) {
+      handler(this: unknown, code: string, chunk: unknown, output: unknown) {
         if (!building || !stamping) return null;
 
-        return stampChunk(code, chunk, tracked, this);
+        return stampChunk(code, chunk, trackedFor(outputs, output), this);
       },
     },
 
     generateBundle: {
       order: 'pre',
-      handler(_options: unknown, bundle: Record<string, unknown>) {
+      handler(output: unknown, bundle: Record<string, unknown>) {
         if (!building) return;
 
+        const tracked = trackedFor(outputs, output);
         fillPlaceholders(bundle, tracked);
         repairChunks(bundle, tracked);
       },
@@ -160,7 +163,7 @@ export function tasalio(options: TasalioPluginOptions = {}): VitePlugin {
         // The maps are written again from the bundle, because Rollup emits a chunk's map from the
         // reference it captured while rendering — an edit made in `generateBundle` reaches every
         // other plugin and never reaches the file.
-        await writeMaps(dir, bundle, tracked, repaired);
+        await writeMaps(dir, bundle, trackedFor(outputs, rawOptions), repaired);
 
         // `buildStart` normally creates it; a plugin added to an already-running build might not
         // have seen that hook, and an upload that silently does not happen is the whole problem.

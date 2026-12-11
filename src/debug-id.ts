@@ -48,14 +48,23 @@ export function debugIdComment(debugId: string): string {
 
 const DEBUG_ID_COMMENT = /^\/\/# debugId=(.+)$/gm;
 const SOURCE_MAPPING_COMMENT = /^\/\/[#@] sourceMappingURL=[^\s'"`]*[ \t]*$/gm;
-const MARKER = /_(?:tasalio|sentry)DebugIdIdentifier\s*=\s*["'](?:tasalio|sentry)-dbid-([0-9a-fA-F-]{36})["']/;
+const TRAILING_DEBUG_ID = /(?:^|\n)\/\/# debugId=([^\n]*)\n?(?:\/\/[#@] sourceMappingURL=[^\n]*\n?)?\s*$/;
+const MARKER = /_(?:tasalio|sentry)DebugIdIdentifier\s*=\s*["'](?:tasalio|sentry)-dbid-([0-9a-fA-F-]{36})["']/g;
 
 // The id's literal alone: what a minifier that rewrote the quotes leaves, and what survives in
 // Hermes bytecode, whose string table keeps it while the comment and the map's `debugId` are gone.
 const LITERAL = /(?:tasalio|sentry)-dbid-([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})/;
 
+/**
+ * The id a chunk was stamped with: its trailing comment, the one place nothing but a stamp writes.
+ * A snippet or comment anywhere else may belong to a library bundled into the chunk.
+ */
 export function existingDebugId(code: string): string | null {
-  return commentDebugId(code) ?? MARKER.exec(code)?.[1] ?? LITERAL.exec(code)?.[1] ?? null;
+  // Hermes bytecode keeps the id only in its string table.
+  if (code.includes('\u0000')) return LITERAL.exec(code)?.[1] ?? null;
+  const trailing = TRAILING_DEBUG_ID.exec(code)?.[1]?.trim();
+
+  return isDebugId(trailing) ? trailing : null;
 }
 
 export function commentDebugId(code: string): string | null {
@@ -67,10 +76,13 @@ export function commentDebugId(code: string): string | null {
   return value === undefined || value === '' ? null : value;
 }
 
-const LEGACY_REGISTRATION = /\._(?:tasalio|sentry)DebugIds\[[^\]]+\]\s*=\s*["'][0-9a-fA-F-]{36}["']/;
+const LEGACY_REGISTRATION = /\._(?:tasalio|sentry)DebugIds\[[^\]]+\]\s*=\s*["']([0-9a-fA-F-]{36})["']/g;
 
-export function hasSnippet(code: string): boolean {
-  return MARKER.test(code) || LEGACY_REGISTRATION.test(code);
+/** Whether the chunk registers `debugId` at runtime, as opposed to some bundled library's id. */
+export function hasSnippet(code: string, debugId: string): boolean {
+  const id = debugId.toLowerCase();
+
+  return [...code.matchAll(MARKER), ...code.matchAll(LEGACY_REGISTRATION)].some((match) => match[1]!.toLowerCase() === id);
 }
 
 export function snippetCount(code: string): number {
@@ -130,7 +142,7 @@ export function inject(code: string, debugId: string): Injection {
   // `output.sourcemapDebugIds` writes the comment and the map field and NO runtime registration,
   // so a chunk can carry a perfectly good id that no stack frame will ever report. Adopting that
   // id and adding only the missing snippet keeps the map that is already filed under it.
-  if (!hasSnippet(result)) {
+  if (!hasSnippet(result, debugId)) {
     const snippet = registrationSnippet(debugId);
     const offset = insertionOffset(result);
 

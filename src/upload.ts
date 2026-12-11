@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, isAbsolute, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 import { deriveDebugId, existingDebugId, injectIntoMap, mapDebugId } from './debug-id.js';
@@ -10,6 +11,8 @@ import {
   CONSERVATIVE_BATCH_BYTES,
   DEFAULT_HOST,
   MAX_FILE_BYTES,
+  MAX_FILES,
+  MAX_HASHES,
   MAX_READ_BYTES,
   MAX_REQUEST_BYTES,
   MAX_SYMBOL_FILE_BYTES,
@@ -45,6 +48,7 @@ export interface Limits {
   readonly maxFileBytes: number;
   readonly maxPartBytes: number;
   readonly maxRequestBytes: number;
+  readonly maxFilesPerRequest: number;
   readonly recommendedBatchBytes: number;
   readonly concurrency: number;
   readonly compression: readonly string[];
@@ -163,7 +167,15 @@ export function rewrite(mapJson: string, root?: string): string {
       if (typeof source !== 'string') return source;
 
       // `webpack://<namespace>/./x`, Next's `_N_E/x` and Turbopack's `[project]/x` all mean `x`.
-      let value = source.replace(SCHEME, '').replace(/^(?:_N_E\/|\[project\]\/)/, '').replace(/^[^/]+\/\.\//, '');
+      let value = source;
+      if (/^file:\/\//i.test(value)) {
+        try {
+          value = fileURLToPath(value);
+        } catch {
+          // Not a local path (`file://host/x`): left to the scheme strip below.
+        }
+      }
+      value = value.replace(SCHEME, '').replace(/^(?:_N_E\/|\[project\]\/)/, '').replace(/^[^/]+\/\.\//, '');
       if (root !== undefined && root !== '' && isAbsolute(value)) {
         const inside = relative(root, value);
         // Only when it is genuinely inside the root: `../../../home/other` is not a tidier path,
@@ -193,6 +205,19 @@ export interface Preflight {
 }
 
 export async function preflight(options: UploadOptions, hashes: readonly string[]): Promise<Preflight> {
+  const stored = new Set<string>();
+  let limits: Limits | null = null;
+  for (let at = 0; at === 0 || at < hashes.length; at += MAX_HASHES) {
+    const answer = await check(options, hashes.slice(at, at + MAX_HASHES));
+    if (answer.status < 200 || answer.status >= 300) return answer;
+    for (const hash of answer.stored) stored.add(hash);
+    limits ??= answer.limits;
+  }
+
+  return { stored, limits, status: 200, code: '' };
+}
+
+async function check(options: UploadOptions, hashes: readonly string[]): Promise<Preflight> {
   try {
     const reply = await request({
       method: 'POST',
@@ -246,6 +271,7 @@ function readLimits(value: unknown): Limits | null {
     // ceiling and a 2 MiB `upload_max_filesize`, and only one of those is true of the socket.
     maxPartBytes: number('maxPartBytes', maxFileBytes),
     maxRequestBytes: number('maxRequestBytes', MAX_REQUEST_BYTES),
+    maxFilesPerRequest: number('maxFilesPerRequest', MAX_FILES),
     // The server calls it `maxBatchBytes`; the older draft of the protocol called it
     // `recommendedBatchBytes`, and both spellings are read so the deploy order of the two halves
     // is not load-bearing.
@@ -329,23 +355,44 @@ export async function send(
     }
 
     let payload: Record<string, unknown> = {};
+    let json = false;
     try {
       payload = JSON.parse(reply.text) as Record<string, unknown>;
+      json = typeof payload === 'object' && payload !== null;
     } catch {
       // A non-JSON body means something in front of the app answered — a proxy, a WAF, a 502 page.
     }
 
     if (reply.status >= 200 && reply.status < 300) {
+      const stored = payload['stored'];
+      const duplicates = payload['duplicates'] ?? 0;
+      if (!json || typeof stored !== 'number' || typeof duplicates !== 'number') {
+        throw new UploadError(
+          `${options.host} answered ${reply.status} with something that is not ingest's reply, so the upload cannot be confirmed.`,
+          reply.status,
+          'unexpected_reply',
+          reply.text.slice(0, 200) || 'Check the host, and any proxy in front of it.',
+        );
+      }
+      if (stored + duplicates < batch.length) {
+        throw new UploadError(
+          `The server took ${stored + duplicates} of the ${batch.length} files sent in one request.`,
+          reply.status,
+          'files_dropped',
+          'This server keeps fewer files per request than it advertised. Lower --concurrency, or report it.',
+        );
+      }
+
       return {
-        stored: Number(payload['stored'] ?? batch.length),
-        duplicates: Number(payload['duplicates'] ?? 0),
+        stored,
+        duplicates,
         evicted: Number(payload['evicted'] ?? 0),
         artifacts: Array.isArray(payload['artifacts']) ? payload['artifacts'] : [],
       };
     }
 
     if (RETRIABLE_STATUS.has(reply.status) && attempt < attempts - 1) {
-      const wait = backoffMs(attempt, reply.header('retry-after'));
+      const wait = backoffMs(attempt, reply.header('retry-after'), reply.status);
       options.debug?.(`retry ${attempt + 2} of ${attempts} in ${seconds(wait)}: HTTP ${reply.status}`);
       await sleep(wait, options.signal);
       continue;
@@ -411,9 +458,7 @@ function describe(status: number, payload: Record<string, unknown>, raw: string,
         'A release is required.',
         status,
         code,
-        // The second sentence is the one that saves the afternoon: an oversized POST is not
-        // rejected by PHP, the body is dropped, and the server then honestly reports no release.
-        'Pass --release with the same value your SDK reports. If you did pass one, the request was over the server\'s post_max_size and its body was discarded before PHP saw it — lower the batch size or raise post_max_size.',
+        'Pass --release with the same value your SDK reports.',
       );
 
     case 'invalid_release':
@@ -432,18 +477,6 @@ function describe(status: number, payload: Record<string, unknown>, raw: string,
         code,
         'This is a bug in the CLI — please report it with the command you ran.',
       );
-
-    case 'quota_exceeded': {
-      const quota = Number(payload['quota_bytes'] ?? 0);
-      const used = Number(payload['used_bytes'] ?? 0);
-
-      return new UploadError(
-        `Source-map storage is full: ${mb(used)} of ${mb(quota)} used.`,
-        status,
-        code,
-        'Delete old releases from project settings, or upgrade the plan for more storage.',
-      );
-    }
 
     case 'file_too_large':
       return new UploadError(
@@ -466,7 +499,7 @@ function describe(status: number, payload: Record<string, unknown>, raw: string,
         `The request was too large${payload['max_bytes'] === undefined ? '' : ` (the server accepts ${mb(Number(payload['max_bytes']))})`}.`,
         status,
         code,
-        'Lower --concurrency, or raise the server\'s post_max_size.',
+        'Lower --concurrency, or raise the body limit of the proxy in front of ingest.',
       );
 
     default:
@@ -482,6 +515,7 @@ function describe(status: number, payload: Record<string, unknown>, raw: string,
 export function batch<T extends { readonly entry: UploadEntry }>(
   items: readonly T[],
   limits: Limits | null = null,
+  maxFiles = limits?.maxFilesPerRequest ?? MAX_FILES,
 ): T[][] {
   // Without a word from the server this stays deliberately small — see CONSERVATIVE_BATCH_BYTES.
   const budget =
@@ -496,7 +530,7 @@ export function batch<T extends { readonly entry: UploadEntry }>(
 
   for (const item of items) {
     const cost = item.entry.bytes + framing;
-    if (current.length > 0 && size + cost > budget) {
+    if (current.length > 0 && (size + cost > budget || current.length >= maxFiles)) {
       batches.push(current);
       current = [];
       size = 0;

@@ -12,6 +12,8 @@ export type { BundlerOptions } from './core.js';
 export interface NextOptions extends BundlerOptions {
   /** The browser maps were made for this upload and nothing else: every one is deleted once it was tried, whatever came of it. `withTasalio` sets it for the maps it turned on. */
   ownMaps?: boolean;
+  /** next.config's `basePath`, which prefixes the browser chunks' URLs and not the server's. */
+  basePath?: string;
 }
 
 type Hook = (context: { distDir: string; projectDir?: string }) => Promise<void> | void;
@@ -70,7 +72,7 @@ function wrap<C>(raw: C, options: BundlerOptions): C {
   const ours = {
     ownMaps: config.productionBrowserSourceMaps === undefined && options.deleteSourcemapsAfterUpload !== false,
     deleteSourcemapsAfterUpload: config.productionBrowserSourceMaps !== true,
-    ...(config.basePath ? { urlPrefix: `~${config.basePath}/_next/static` } : {}),
+    ...(config.basePath ? { basePath: config.basePath } : {}),
     ...options,
   };
   const hook = tasalioNext(ours);
@@ -123,7 +125,7 @@ export function tasalioNext(options: NextOptions = {}): Hook {
       const serverMaps = (await allFiles(server).catch(() => [])).some((file) => file.endsWith('.js.map'));
 
       for (const [dir, urlPrefix, keep] of [
-        [client, '~/_next/static', false],
+        [client, options.urlPrefix ?? `~${options.basePath ?? ''}/_next/static`, false],
         ...(serverMaps ? [[server, '~/.next/server', true] as const] : []),
       ] as const) {
         if (options.injectDebugIds !== false && !sri && (await audit(dir)).injected === 0) {
@@ -131,8 +133,8 @@ export function tasalioNext(options: NextOptions = {}): Hook {
           for (const line of stamped.warnings) console.warn(`[tasalio] ${line}`);
         }
         const run = session({
-          urlPrefix,
           ...options,
+          urlPrefix,
           ...(keep || options.ownMaps === true ? { deleteSourcemapsAfterUpload: false } : {}),
         }, process.env, sri); // Under SRI the chunks are hashed: the maps go, the comments naming them stay.
         await run.upload(dir);

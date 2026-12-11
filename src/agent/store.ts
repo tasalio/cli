@@ -1,8 +1,10 @@
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-
-import type { Pending } from './oauth.js';
 import { dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+import { CliError } from '../errors.js';
+import type { Pending } from './oauth.js';
 
 export interface Session {
   readonly clientId: string;
@@ -32,12 +34,45 @@ export function credentialsPath(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 async function readAll(path: string): Promise<File> {
+  let text: string;
   try {
-    const parsed: unknown = JSON.parse(await readFile(path, 'utf8'));
-
-    return parsed !== null && typeof parsed === 'object' ? (parsed as File) : {};
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw new CliError(`Could not read ${path}: ${(error as Error).message}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
   } catch {
-    return {};
+    throw new CliError(`${path} is not valid JSON, so it was left as it is.`, 'failed', 'Fix or delete it, then run tasalio login.');
+  }
+
+  return parsed !== null && typeof parsed === 'object' ? (parsed as File) : {};
+}
+
+const STALE_LOCK_MS = 60_000;
+
+/** Runs `work` while no other process holds the credentials lock. */
+export async function locked<T>(work: () => Promise<T>, path = credentialsPath()): Promise<T> {
+  const lock = `${path}.lock`;
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  for (;;) {
+    try {
+      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // Left behind by a process that died holding it.
+      const age = Date.now() - ((await stat(lock).catch(() => null))?.mtimeMs ?? Date.now());
+      if (age > STALE_LOCK_MS) await rm(lock, { force: true });
+      else await sleep(25);
+    }
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(lock, { force: true });
   }
 }
 

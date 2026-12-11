@@ -609,8 +609,7 @@ async function runUpload(directory: string, config: Resolved, key: string, ctx: 
     throw new CliError('No source maps found.', 'failed', 'Run your bundler with source maps on first.');
   }
 
-  const { limits: _limits, ...counts } = summary;
-  out.emit({ type: 'sourcemaps.upload', release, ...counts, deleted, dryRun: config.dryRun });
+  out.emit({ type: 'sourcemaps.upload', release, ...summary, deleted, dryRun: config.dryRun });
 
   const problems = summary.warnings.length + summary.oversized + summary.uninjected + summary.skipped + summary.duplicates;
 

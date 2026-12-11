@@ -344,7 +344,7 @@ async function unpoint(file: string, warn: (line: string) => void): Promise<void
   }
 }
 
-export { injectIntoMap, mapDebugId } from '../debug-id.js';
+export { injectIntoMap } from '../debug-id.js';
 
 // SPEC §23, in its order. FLY_IMAGE_REF is left out: it holds a slash, which the server refuses.
 // Laravel Forge, Cloud and Vapor's own come from the PHP SDK; a JavaScript build never runs there.
